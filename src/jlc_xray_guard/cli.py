@@ -15,6 +15,8 @@ from pathlib import Path
 from . import __version__
 from .bundler import build_offline_html
 from .epcb_parser import extract_from_path
+from .fc_catalog import PART_CATALOG
+from .fc_planner import plan_flight_controller
 from .isomorphism import verify_isomorphism
 from .lceda_bridge import doctor as bridge_doctor, run_headless_drc
 from .rules_gate import run_board_audit
@@ -110,6 +112,52 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if info["binary"] else 4
 
 
+def _cmd_plan(args: argparse.Namespace) -> int:
+    if args.catalog:
+        if args.json:
+            print(json.dumps(PART_CATALOG, ensure_ascii=False, indent=2))
+        else:
+            print("Curated Flight Controller Part Catalog (Red/Black Tier Advisory):")
+            for cat, items in PART_CATALOG.items():
+                print(f"\n[{cat.upper()}]")
+                for part, meta in items.items():
+                    print(f"  {part:<18s} [{meta['tier']:<6s}] {meta['lcsc']:<16s} | {meta['reason']}")
+        return 0
+
+    overrides: dict[str, object] = {}
+    for k in ("mcu", "imu1", "imu2", "baro", "osd", "storage", "vtx_power"):
+        val = getattr(args, k, None)
+        if val is not None:
+            overrides[k] = val
+    if args.size:
+        w_s, h_s = args.size.lower().split("x")
+        overrides["size_mm"] = [float(w_s), float(h_s)]
+
+    res = plan_flight_controller(overrides)
+    if args.output:
+        out_p = Path(args.output).resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(res, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        sp = res["spec"]
+        print(
+            f"FC Spec Plan | {sp['board_name']} | {sp['size_mm'][0]}x{sp['size_mm'][1]} mm "
+            f"(Mount {sp['mount_pitch_mm'][0]}x{sp['mount_pitch_mm'][1]} M3) | {sp['layers']}L"
+        )
+        for role, sel in res["selections"].items():
+            print(f"  {role:<22s}: [{sel['tier']:<6s}] {sel['part']:<16s} ({sel['lcsc'] or 'N/A'})")
+        print(f"  STM32F405 Pins Assigned: {res['pin_count_assigned']} | Pin Conflicts: {len(res['pin_conflicts'])}")
+        for a in res["advisories"]:
+            print(f"  [{a['severity']}/{a['tier']}] {a['role']} ({a['part']}): {a['reason']} -> GOLD: {a['recommended_gold']}")
+        for c in res["pin_conflicts"]:
+            print(f"  [ERROR] {c}")
+        print(f"PLAN_PASS = {res['pass']}")
+    return 0 if res["pass"] else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="jlc-xray-guard",
@@ -159,6 +207,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc = sub.add_parser("doctor", help="Check official EasyEDA Pro CLI binary and bridge status")
     p_doc.add_argument("--lceda-bin", default=None, help="Override path to lceda-pro / easyeda-pro binary")
     p_doc.set_defaults(func=_cmd_doctor)
+
+    p_pln = sub.add_parser("plan", help="Generate/validate curated FC spec with red/black part tiers & F405 pin map")
+    p_pln.add_argument("--catalog", action="store_true", help="Print the curated part tier catalog and exit")
+    p_pln.add_argument("--mcu", default=None, help="Override MCU (default: STM32F405RGT6)")
+    p_pln.add_argument("--imu1", default=None, help="Override primary SPI1 IMU (default: ICM-42688-P)")
+    p_pln.add_argument("--imu2", default=None, help="Override secondary SPI2 IMU or NONE (default: LSM6DSV16XTR)")
+    p_pln.add_argument("--baro", default=None, help="Override barometer (default: BMP581)")
+    p_pln.add_argument("--osd", default=None, help="Override analog OSD (default: AT7456E, or NONE)")
+    p_pln.add_argument("--storage", default=None, help="Override storage (default: SD_PLUS_FLASH)")
+    p_pln.add_argument("--vtx-power", dest="vtx_power", default=None, help="Override VTX power rail")
+    p_pln.add_argument("--size", default=None, help="Override board outline WxH in mm (e.g. 37x37 or 36x36)")
+    p_pln.add_argument("-o", "--output", default=None, help="Write validated fc_spec JSON to file")
+    p_pln.add_argument("--json", action="store_true", help="Output JSON")
+    p_pln.set_defaults(func=_cmd_plan)
 
     return ap
 

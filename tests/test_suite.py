@@ -126,6 +126,32 @@ class TestJlcXrayGuard(unittest.TestCase):
         self.assertTrue(res["pass"])
         self.assertEqual(res["summary"]["errors"], 0)
 
+    def test_fc_planner_golden_default_and_legacy_warnings(self) -> None:
+        import jlc_xray_guard as jxg
+
+        gold = jxg.plan_flight_controller()
+        self.assertTrue(gold["pass"])
+        self.assertEqual(gold["pin_conflicts"], [])
+        self.assertEqual(gold["spec"]["imu1"], "ICM-42688-P")
+        self.assertEqual(gold["spec"]["imu2"], "LSM6DSV16XTR")
+        self.assertEqual(gold["spec"]["baro"], "BMP581")
+        self.assertEqual(gold["spec"]["osd"], "AT7456E")
+        self.assertEqual(gold["spec"]["storage"], "SD_PLUS_FLASH")
+        self.assertFalse(gold["spec"]["dji_6p"])
+        self.assertEqual(gold["pin_map"]["PC13"]["net"], "SD_CS")
+        self.assertEqual(gold["pin_map"]["PC3"]["net"], "OSD_CS")
+        self.assertEqual(gold["pin_map"]["PC11"]["net"], "UART4_RX")
+
+        # Detail-control override with obsolete parts emits explicit warnings
+        warn_plan = jxg.plan_flight_controller({"baro": "BMP280", "imu1": "MPU6000"})
+        tiers = {a["part"]: a["tier"] for a in warn_plan["advisories"]}
+        self.assertEqual(tiers.get("BMP280"), "LEGACY")
+        self.assertEqual(tiers.get("MPU6000"), "LEGACY")
+
+        # Mechanical guardrail catches microSD on undersized 20x20 board
+        mech_fail = jxg.plan_flight_controller({"size_mm": [24.0, 24.0], "storage": "SD_ONLY"})
+        self.assertFalse(mech_fail["pass"])
+
 
 if __name__ == "__main__":
     unittest.main()
