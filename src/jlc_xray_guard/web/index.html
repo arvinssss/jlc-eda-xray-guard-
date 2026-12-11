@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PCB X-Ray Audit Studio · 人工审板链路透视仪</title>
+  <!-- INLINE_CSS -->
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Top Control Bar -->
+  <header class="topbar">
+    <button class="btn btn-sm mobile-only" id="btnDrawerLeft" title="展开/收起左侧审板清单">☰ 清单</button>
+    <button class="btn btn-sm mobile-only" id="btnDrawerRight" title="展开/收起右侧详情面板">ℹ 详情</button>
+    <div class="brand">
+      <span>🔬 PCB X-Ray</span>
+      <span class="brand-badge">审板透视仪</span>
+    </div>
+    <div class="board-meta" id="boardMeta">拖入 .epcb2 / .epro2 文件即可开审</div>
+    <div class="topbar-sep"></div>
+
+    <!-- Copper Layers -->
+    <div class="layer-bar" id="layerBar" title="点击切换各铜层显隐"></div>
+    <div class="topbar-sep"></div>
+
+    <!-- Background Dim Slider -->
+    <label class="dim-ctrl" title="调节非高亮干扰走线的透明度 (H键切换)">
+      <span>背景</span>
+      <input type="range" id="dimSlider" min="0" max="100" value="8" />
+      <span id="dimVal">8%</span>
+    </label>
+
+    <div class="topbar-group">
+      <button class="btn btn-sm active" id="btnPours" title="开关铜皮铺铜 (G)">铺铜</button>
+      <button class="btn btn-sm active" id="btnMasks" title="开关底层开窗灌锡">开窗</button>
+      <button class="btn btn-sm active" id="btnLabels" title="开关封装/数值/引脚智能标签">标签</button>
+      <button class="btn btn-sm" id="btnPolarity" title="全板极性与1脚普查高光">极性</button>
+      <button class="btn btn-sm" id="btnRadar" title="显示当前网络最近3条异网净距标尺">净距雷达</button>
+      <button class="btn btn-sm" id="btnCaliper" title="电子卡尺测距 (M)">卡尺</button>
+      <button class="btn btn-sm" id="btnMirror" title="顶/底镜像翻转查看背面 (F)">翻转</button>
+      <button class="btn btn-sm" id="btnDmm" title="打开虚拟数字万用表 (D)">万用表</button>
+    </div>
+
+    <div class="topbar-spacer"></div>
+
+    <div class="topbar-group">
+      <button class="btn btn-sm" id="btnFit" title="复位全板视野 (0)">复位</button>
+      <button class="btn btn-sm" id="btnClear" title="清除高亮返回全板 (Esc)">清选</button>
+      <button class="btn btn-sm" id="btnTheme" title="切换护眼暗色 / 暖纸日间 / 高对比">主题:暗岩</button>
+      <button class="btn btn-sm" id="btnLanLib" style="display:none;" title="从局域网工程库切换任意嘉立创板子">📚 工程库</button>
+      <button class="btn btn-sm" id="btnLanSync" style="display:none;" title="重新读取最新保存的 PCB 文件 (Ctrl+S 后点击)">🔄 同步</button>
+      <button class="btn btn-sm" id="btnLanQr" style="display:none;" title="显示局域网地址与手机/iPad扫码二维码">📱 局域网</button>
+      <button class="btn btn-sm" id="btnOpenFile" title="打开本地任意 .epcb2 或 .epro2 工程">📂 换板</button>
+      <input type="file" id="fileInput" accept=".epcb2,.epro2,.epcb,.epru" style="display:none" />
+      <button class="btn btn-sm" id="btnExportReport" title="导出人工审板 Markdown 报告">📄 报告</button>
+    </div>
+  </header>
+
+  <!-- Main 3-Column Studio Workspace -->
+  <div class="workspace" id="workspace">
+    <!-- Left Panel: 5 Audit Modes -->
+    <aside class="panel left">
+      <div class="tab-bar">
+        <button class="tab-btn active" data-tab="ic" title="模式A: 按芯片逐脚核对">芯片</button>
+        <button class="tab-btn" data-tab="reuse" title="模式B: 2-Hop子图同构GED验错 + 6维走线对比 + 2x2并排找茬">同构</button>
+        <button class="tab-btn" data-tab="test" title="模式D: 断电/半上电/全上电黄金连接测试向量与故障诊断">测试</button>
+        <button class="tab-btn" data-tab="net" title="全部网络列表与快速检索">网络</button>
+        <button class="tab-btn" data-tab="bom" title="模式C: 按规格数值分组反查去耦/错值">BOM</button>
+      </div>
+      <div class="sub-pills" id="leftSubPills" style="display:none;"></div>
+      <div class="search-box">
+        <input type="text" id="leftSearch" placeholder="搜位号 / 脚名PA8 / 网络 / 10kΩ / C编号..." />
+      </div>
+      <div id="leftSubHeader" style="padding:4px 8px;border-bottom:1px solid var(--border);font-size:11px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;"></div>
+      <div class="scroll-list" id="leftList"></div>
+    </aside>
+
+    <!-- Center Stage: High-FPS Canvas + Overlays + Bottom 1D Chain Strip -->
+    <main class="center-col">
+      <div class="canvas-wrap" id="canvasWrap">
+        <canvas id="pcbCanvas"></canvas>
+
+        <!-- Top-Left Active Focus HUD -->
+        <div class="canvas-hud-tl" id="canvasHudTop"></div>
+
+        <!-- Bottom-Left Coordinates & Shortcuts HUD -->
+        <div class="canvas-hud-bl" id="canvasHudCoord">X: -- mm · Y: -- mm · 滚轮缩放 · 拖动平移 · Shift+点击多网对比</div>
+
+        <!-- Hover Tooltip -->
+        <div class="hover-tip" id="hoverTip"></div>
+
+        <!-- Floating Draggable Virtual Digital Multimeter -->
+        <section class="dmm-panel" id="dmmPanel">
+          <div class="dmm-header" id="dmmDragHandle">
+            <div class="dmm-title">📟 虚拟数字万用表 <span class="tag tag-ok">节点矩阵实算</span></div>
+            <div style="display:flex;gap:4px;">
+              <button class="btn btn-xs" id="dmmOzBtn" title="切换外层铜厚 (影响同网铜皮毫欧电阻)">2oz</button>
+              <button class="btn btn-xs" id="dmmMuteBtn" title="蜂鸣声开关">🔊</button>
+              <button class="btn btn-xs" id="dmmCloseBtn">✕</button>
+            </div>
+          </div>
+          <div class="dmm-lcd">
+            <div class="dmm-lcd-top">
+              <span id="dmmLcdMode">CONTINUITY · AUTO</span>
+              <span id="dmmLcdUnit">待落表笔</span>
+            </div>
+            <div class="dmm-lcd-main" id="dmmLcdVal">----</div>
+            <div class="dmm-lcd-sub">
+              <span id="dmmLcdSummary" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">点击板上任意两个焊盘开始测量</span>
+            </div>
+          </div>
+          <div class="dmm-modes">
+            <button class="dmm-mode-btn active" data-dmm="beep">🔊 通断</button>
+            <button class="dmm-mode-btn" data-dmm="ohm">Ω 电阻</button>
+            <button class="dmm-mode-btn" data-dmm="diode">⎓ 二极管</button>
+            <button class="dmm-mode-btn" data-dmm="cap">F 电容</button>
+          </div>
+          <div class="dmm-probes">
+            <div class="probe-box armed-red" id="probeRedBox" title="点击武装红表笔(+)，再去板上点焊盘">
+              <div class="probe-label" style="color:#f87171;">🔴 红表笔 (+)</div>
+              <div class="probe-val" id="probeRedVal">点击选点...</div>
+            </div>
+            <button class="btn btn-xs" id="dmmSwapBtn" title="对调红黑表笔正反极性 (X)">⇄<br>对调</button>
+            <div class="probe-box" id="probeBlkBox" title="点击武装黑表笔(-)，再去板上点焊盘">
+              <div class="probe-label" style="color:#94a3b8;">⚫ 黑表笔 (-)</div>
+              <div class="probe-val" id="probeBlkVal">点击选点...</div>
+            </div>
+          </div>
+          <div class="dmm-details" id="dmmDetails"></div>
+        </section>
+
+        <!-- Mode B 2x2 Split-Zoom Reuse Comparison Overlay -->
+        <section class="split-overlay" id="splitOverlay">
+          <div class="split-head">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <strong id="splitTitle" style="color:var(--accent);font-family:var(--font-mono);">2×2 同比例尺复用找茬</strong>
+              <label style="font-size:12px;color:var(--text-muted);display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <input type="checkbox" id="splitAlignRot" checked /> 自动旋转对齐到同一朝向
+              </label>
+              <label style="font-size:12px;color:var(--text-muted);display:inline-flex;align-items:center;gap:4px;">
+                缩放倍率
+                <input type="range" id="splitZoomSlider" min="60" max="240" value="100" style="width:80px;" />
+              </label>
+            </div>
+            <button class="btn btn-sm" id="btnCloseSplit">返回主画布 (Esc)</button>
+          </div>
+          <div class="split-grid" id="splitGrid"></div>
+        </section>
+      </div>
+
+      <!-- Bottom Dock: Step-by-Step Waterflow Controller + 1D Cross-Passive Signal Chain Strip -->
+      <section class="chain-dock" id="chainDock">
+        <div class="chain-head">
+          <span class="chain-head-title">🧭 链路步进 & 一维透视</span>
+          <div class="topbar-group">
+            <button class="btn btn-xs" id="btnStepPrev" title="上一步 (←)">◀ 上步</button>
+            <button class="btn btn-xs" id="btnStepPlay" title="自动逐步点亮 (Space)">▶ 播放</button>
+            <button class="btn btn-xs" id="btnStepNext" title="下一步 (→)">下步 ▶</button>
+            <button class="btn btn-xs" id="btnStepAll" title="显示全链路">全亮</button>
+            <label style="font-size:11px;color:var(--text-muted);display:inline-flex;align-items:center;gap:3px;cursor:pointer;">
+              <input type="checkbox" id="chkAutoFollow" checked /> 自动跟焦
+            </label>
+          </div>
+          <div class="chain-step-info" id="chainStepInfo">点击板上任意焊盘或走线，即可单步走水路 + 展开跨器件完整信号链</div>
+          <button class="btn btn-xs" id="btnToggleChainDock">收起</button>
+        </div>
+        <div class="chain-strip" id="chainStrip">
+          <span style="color:var(--text-dim);font-size:12px;">等待选定引脚/网络…（例如点 MCU 引脚或栅极驱动脚，下方将把 6 层铜皮拉直成带封装、带数值的一维原理链条）</span>
+        </div>
+      </section>
+    </main>
+
+    <!-- Right Panel: Component Value/Footprint/Datasheet + Pin Table + Review Sign-Off -->
+    <aside class="panel right">
+      <div class="scroll-list" id="rightInspector" style="padding:0;">
+        <div class="insp-section" id="inspOverview"></div>
+        <div class="insp-section" id="inspAudit" style="display:none;"></div>
+        <div class="insp-section" id="inspDetail"></div>
+        <div class="insp-section" id="inspExtra" style="display:none;"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- LAN Project Library Modal -->
+  <div class="modal-backdrop" id="lanLibModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span>📚 局域网 PCB 工程库（实时读取，只读零修改）</span>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-xs" id="btnRescanLib">🔄 重扫磁盘</button>
+          <button class="btn btn-xs" id="btnCloseLanLib">✕</button>
+        </div>
+      </div>
+      <div class="modal-body" id="lanLibBody">加载中...</div>
+    </div>
+  </div>
+
+  <!-- LAN QR Access Modal -->
+  <div class="modal-backdrop" id="lanQrModal">
+    <div class="modal-card" style="width:min(500px,94vw);">
+      <div class="modal-head">
+        <span>📱 局域网访问 · 手机 / iPad / 电脑同 Wi-Fi 直连</span>
+        <button class="btn btn-xs" id="btnCloseLanQr">✕</button>
+      </div>
+      <div class="modal-body" id="lanQrBody">加载中...</div>
+    </div>
+  </div>
+
+  <!-- Global Drag & Drop Overlay -->
+  <div class="drop-overlay" id="dropOverlay">
+    <div class="drop-card">
+      <h2>📂 松手即刻透视此 PCB</h2>
+      <p>支持嘉立创 EDA 专业版 .epcb2 或 .epro2 工程包（纯本地浏览器解析，不上传任何数据）</p>
+    </div>
+  </div>
+
+  <!-- INLINE_DATA -->
+  <!-- INLINE_SCRIPTS -->
+  <script src="parser_browser.js"></script>
+  <script src="renderer.js"></script>
+  <script src="chain_engine.js"></script>
+  <script src="reuse_diff_engine.js"></script>
+  <script src="multimeter_engine.js"></script>
+  <script src="isomorphism_engine.js"></script>
+  <script src="test_vector_engine.js"></script>
+  <script src="ui_app.js"></script>
+</body>
+</html>
