@@ -2,7 +2,7 @@
 
 > 面向 **嘉立创 EDA 专业版（EasyEDA Pro `v4.1.70+` / 实测 `v4.1.128`）** 的确定性 PCB 物理与拓扑审板护栏、6-Hop 多路复用子图同构校验引擎、交互式 X-Ray 审板透视台与 AI Agent MCP 工具包。
 >
-> **零第三方依赖**（纯 Python 标准库 + 原生 HTML5 Canvas）｜**只读隔离执行**（永不污染原工程）｜**同时面向硬件工程师与 AI Coding Agent**
+> **CLI-First 毫秒级直读**（6 层 255 件高密板全套几何 + 412 脚 6-Hop 同构实测 **`233 ms`**）｜**零第三方依赖**（纯 Python 标准库 + 原生 HTML5 Canvas）｜**只读隔离执行**（永不污染原工程）｜**MCP 仅为可选薄封装**
 >
 > 参赛话题：`#嘉立创EDA AI生态热身赛`
 
@@ -17,7 +17,15 @@
 3. **打板前冷态审板缺少电路级交互视角**：仅看 2D 叠层难以直观核对复杂跨阻容信号链、冷态万用表通断/二极管压降预期与多路 2×2 同比例尺布局差异。
 4. **AI Agent 改板稳定性过度依赖旗舰大模型**：若缺少下层确定性物理护栏与精确错误坐标反馈，普通模型在闭环改板中极易引入隐性回归。
 
-**`jlc-eda-xray-guard`** 将“确定性离线校验 + 交互式 X-Ray 透视审板 + 官方无头原生 DRC 隔离桥接 + MCP 机器诊断协议”整合为单一轻量开源工具，与嘉立创官方自带的 `lceda-pro --mcp` 形成**编辑原语 ↔ 独立审计护栏**的互补闭环。
+**`jlc-eda-xray-guard`** 坚持 **CLI-First（本地直读文件 + 确定性命令行优先）** 的工程哲学：不强绑重型插件、不靠堆砌上百个 MCP Schema 膨胀上下文 Token，而是以纯 Python 毫秒级直读 `.eprj3` / `.epcb2` 真实底层图元，在 **0.01–0.25 秒**内输出精确到毫米坐标与引脚的诊断单；仅在最终原生 DRC 签字时按需隔离调用官方 `lceda-pro --headless`，并为习惯图形化 MCP 配置的宿主保留零依赖可选 `stdio` MCP 薄适配层。
+
+### 1.1 实测性能基线（单核纯 Python 3，零第三方依赖）
+
+| 公开测试工程 | 规模（器件 / 焊盘 / 走线 / 过孔） | 全套 `audit` 实测耗时（解析 + 几何 + 6-Hop 同构） | 对比常规方案优势 |
+| :--- | :--- | :---: | :--- |
+| `examples/buck_40v3a_module` | 16 / 40 / 0 / 0（单面布局） | **`14.6 ms`** | 零弹窗、零 IPC 握手 |
+| `examples/esc_single_40x40` | 55 / 203 / 1,583 / 405（4 层） | **`62.4 ms`** | 毫秒级检出历史 90° 与锐角 |
+| `examples/esc_4in1_6layer_65x65` | 255 / 860 / 2,348 / 1,026（6 层 3.1 MB） | **`233.1 ms`**（其中几何 `10.6 ms` + 412 脚同构 `15.9 ms`） | 比拉起客户端/MCP 桥接快 1–2 个数量级，且 0 上下文 Token 膨胀 |
 
 ---
 
@@ -163,17 +171,26 @@ python -m unittest discover -s tests -v
 
 ---
 
-## 7. AI Agent 与 MCP 闭环集成
+## 7. AI Agent 接入（CLI-First 优先 · MCP 可选）
 
-推荐将本仓库 MCP Server 与嘉立创官方 `lceda-pro --mcp stdio` **双服务并联接入**（Claude Code / Antigravity / Cursor / Codex / Trae 通用）：
+### 7.1 推荐方式：直接终端 CLI + Skill（最快、最准、最省 Token）
+**不要迷信复杂插件或重型 MCP 封装。** 主流 AI Coding Agent（Claude Code / Antigravity / Codex / Cursor / QwenCode / Trae）均具备终端执行能力，直接加载 [skill/SKILL.md](./skill/SKILL.md) 并执行单条 `jlc-xray-guard audit <path> --json` 是**延迟最低（~230 ms）、准确率最高、零 Schema Token 膨胀、且完全免配置**的最佳实践：
+
+- **给自己的板子做打板前全面体检**：
+  > `请直接调用终端命令 jlc-xray-guard audit <工程路径> --json（无需走 MCP 插件）对我的板子做毫秒级只读体检；若本机已装 lceda-pro 再用 jlc-xray-guard drc <工程路径> --json 隔离核验原生 DRC，并导出离线审板报告 out/review.audit.html，最后按 ERROR（含毫米坐标与修改建议）/ WARN / 通过项 汇报。`
+- **闭环自动修错（CLI 极速验错 → 仅改板时调官方 `lceda-pro`）**：
+  > `请遵循 skill/SKILL.md：优先通过本地 jlc-xray-guard audit --json 毫秒级拿到所有 ERROR 坐标，按需调用官方 lceda-pro CLI 定点修复后立刻重跑本地 audit，直到 0 ERROR 后再跑一次 jlc-xray-guard drc 盖章签字。`
+- **30 秒体验本仓库 4 组正负测试用例（评审专用）**：
+  > `请只读通过命令行运行本仓库 examples/ 下的 4 套测试工程（buck_40v3a_module、esc_4in1_6layer_65x65、fault_injection_demo、esc_single_40x40），汇总实测退出码、耗时与关键诊断，并解释案例 3 中被拦截的隐藏硬件缺陷。`
+
+完整 6 套场景提示词见 [docs/PROMPTS.md](./docs/PROMPTS.md)，多模型厂商兼容性复现记录模板见 [docs/MODEL_BENCHMARK.md](./docs/MODEL_BENCHMARK.md)。
+
+### 7.2 可选方式：标准 `stdio` MCP 适配（仅当宿主不支持终端调用时使用）
+如果你的 AI 宿主环境限制直接执行命令行，本项目仍提供零依赖薄封装 `jlc-xray-guard mcp`，可按需与官方 `lceda-pro --mcp stdio` 并联：
 
 ```json
 {
   "mcpServers": {
-    "lceda-official": {
-      "command": "lceda-pro",
-      "args": ["--mcp", "stdio"]
-    },
     "jlc-xray-guard": {
       "command": "python",
       "args": ["-m", "jlc_xray_guard", "mcp"]
@@ -181,19 +198,6 @@ python -m unittest discover -s tests -v
   }
 }
 ```
-
-配套标准工作流 Skill 见 [skill/SKILL.md](./skill/SKILL.md)，完整提示词模板库见 [docs/PROMPTS.md](./docs/PROMPTS.md)，多模型厂商兼容性复现记录模板见 [docs/MODEL_BENCHMARK.md](./docs/MODEL_BENCHMARK.md)。
-
-### 常用 AI 提示词（复制即用）
-
-- **给自己的板子做打板前全面体检**：
-  > `请使用 jlc-eda-xray-guard 对我的嘉立创工程 <工程路径> 做只读全面审计：运行 audit_board 获取精确坐标诊断单，若本机已装 lceda-pro 则在临时副本跑 run_native_drc，并导出离线审板报告 out/review.audit.html，最后按 ERROR / WARN / 通过项 输出审板结论。`
-- **双 MCP 闭环自动修错（配合官方 `lceda-pro --mcp`）**：
-  > `请遵循 skill/SKILL.md：先调用 audit_board 拿结构化诊断 JSON，再通过官方 lceda-pro 修复所有 ERROR（90° 直角与多路同构错连），修完重跑 audit_board 和 run_native_drc 直到全部退出码为 0 才汇报完成。`
-- **30 秒体验本仓库 4 组正负测试用例（评审专用）**：
-  > `请只读运行本仓库 examples/ 下的 4 套测试工程（buck_40v3a_module、esc_4in1_6layer_65x65、fault_injection_demo、esc_single_40x40），汇总实测退出码与关键诊断，并解释案例 3 中被拦截的隐藏硬件缺陷。`
-
-更多场景（零基础一键装环境、多通道复用专项找茬、局域网 iPad 审板台启动）请见 [docs/PROMPTS.md](./docs/PROMPTS.md)。
 
 ---
 

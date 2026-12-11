@@ -2,7 +2,7 @@
 
 本文档为使用 `jlc-eda-xray-guard` 的工程师、开源社区用户及评审人员提供**可直接复制发送给任意 AI Coding Agent**（Antigravity / Claude Code / Cursor / Codex / Trae / QwenCode / 嘉立创专用 Agent）的标准化提示词。
 
-> **使用前提**：在工作区打开本仓库，或已按 `README.md` 配置好 `jlc-xray-guard` CLI / MCP Server。如需要 AI 自动改板，建议同时挂载官方 `lceda-pro --mcp stdio`。
+> **核心原则（CLI-First，不迷信重型插件/MCP）**：凡是支持终端命令的 AI Agent（Claude Code / Antigravity / Cursor / Codex / Trae / QwenCode），**强烈推荐直接跑本地 CLI 命令**（6 层 255 件板仅 `~233 ms`，零配置、零 Schema Token 膨胀、准确率最高）；MCP Server 仅作为无终端宿主的可选薄适配层。
 
 ---
 
@@ -23,10 +23,10 @@
 > 把 `<你的工程路径>` 替换为你的 `.eprj3` 文件夹、`.eprj3` 文件、`.epcb2` 或 `.epro2` 路径。
 
 ```text
-请使用 jlc-eda-xray-guard（优先走 MCP 工具，未挂载 MCP 则调用 CLI）对我的嘉立创工程 `<你的工程路径>` 做打板前只读全面审计，要求严格基于工具实测结果，禁止猜测：
-1. 运行 `audit_board`（或 `jlc-xray-guard audit <路径> --json`）检查游离 90° 直角、锐角蚀刻陷阱与多路复用 6-Hop 同构；
-2. 若本机已装嘉立创 EDA 专业版 v4.1.70+，运行 `run_native_drc`（临时副本隔离，不得修改原工程）；若未安装则如实标注 UNKNOWN；
-3. 调用 `export_audit_html` 导出单文件离线 X-Ray 审板报告 `out/review.audit.html`；
+请直接通过本地命令行使用 jlc-xray-guard（不依赖 MCP 插件）对我的嘉立创工程 `<你的工程路径>` 做打板前只读全面体检，严格基于工具输出，禁止猜测：
+1. 运行 `jlc-xray-guard audit <路径> --json`（毫秒级直读底层图元），检查游离 90° 直角、锐角蚀刻陷阱与多路复用 6-Hop 同构；
+2. 若本机已装嘉立创 EDA 专业版 v4.1.70+，运行 `jlc-xray-guard drc <路径> --json` 在临时副本上核验官方原生 DRC（不修改原工程）；未安装则如实标注 UNKNOWN；
+3. 运行 `jlc-xray-guard bundle <路径> -o out/review.audit.html` 导出单文件离线交互审板报告；
 4. 按「致命 ERROR（含精确毫米坐标、网络、根因、修改建议）→ WARN 告警 → 通过项统计 → 离线审板报告路径」输出工程师级审板结论。
 ```
 
@@ -45,16 +45,16 @@
 
 ---
 
-## 模板 4：双 MCP 闭环自动修板（诊断 → 改板 → 重验归零）
+## 模板 4：极速 CLI 验错 + 定点闭环修板（诊断 → 改板 → 重验归零）
 
-> 需要同时启用 `jlc-xray-guard` 与官方 `lceda-pro --mcp stdio`。建议先在备份副本上执行。
+> 无需挂载复杂 MCP；直接用本地 `jlc-xray-guard` 毫秒级验错，再按需直接修改 `.eprj3` 或调用官方 `lceda-pro CLI` 定点修复（建议先在副本操作）。
 
 ```text
-请严格遵循 skill/SKILL.md 的闭环流程，对 `<你的工程路径>` 执行「诊断 → 自动修复 → 复验归零」：
-1. 先用 `jlc-xray-guard` 的 `audit_board` 获取完整 Diagnostic JSON，按坐标列出所有 ERROR；
-2. 针对每条 ERROR，结合其 `xy_mm`、`net` 和 `suggested_fix`，通过官方 `lceda-pro` CLI/MCP 实施最小化定点修复（如将游离 90° 折弯改为 45° 倒角、修正错连网络）；
-3. 每修完一轮必须重新运行 `audit_board` 与 `run_native_drc`；
-4. 在 `audit_board` 的 `pass == true` 且原生 DRC 返回 `0` 之前，**禁止宣称修复完成**。最终汇报修改前后对比表与验证退出码。
+请严格遵循 skill/SKILL.md 的 CLI-First 闭环流程，对 `<你的工程路径>` 执行「极速诊断 → 定点修复 → 复验归零」：
+1. 直接运行 `jlc-xray-guard audit <路径> --json` 获取精确到毫米坐标的 Diagnostic JSON；
+2. 针对每条 ERROR，结合其 `xy_mm`、`net` 和 `suggested_fix` 实施最小化定点修复（直接操作 `.eprj3` 或调用官方 `lceda-pro` CLI）；
+3. 每修完一轮立刻重跑本地 `jlc-xray-guard audit`（~0.2 秒即可出结果），直到 `pass == true`；
+4. 最后运行一次 `jlc-xray-guard drc <路径> --json` 做官方原生 DRC 最终盖章签字；全部返回退出码 `0` 之前禁止宣称修复完成。
 ```
 
 ---

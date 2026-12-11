@@ -85,8 +85,29 @@ def check_trace_geometry(board: dict[str, Any]) -> list[dict[str, Any]]:
         adj[(ly, net, k1)].append((x2 - x1, y2 - y1, seg_len))
         adj[(ly, net, k2)].append((x1 - x2, y1 - y2, seg_len))
 
-    pads = board.get("pads", [])
-    vias = board.get("vias", [])
+    # Spatial hash (2mm cells) + lazy anchor evaluation for O(1) vertex checks
+    cell = 2.0
+    via_grid: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+    for v in board.get("vias", []):
+        cx, cy = int(math.floor(float(v["x"]) / cell)), int(math.floor(float(v["y"]) / cell))
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                via_grid[(cx + dx, cy + dy)].append(v)
+
+    pad_grid: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+    for p in board.get("pads", []):
+        poly = p.get("poly")
+        if poly and len(poly) >= 3:
+            xs = [pt[0] for pt in poly]
+            ys = [pt[1] for pt in poly]
+            x0, x1, y0, y1 = min(xs) - 0.1, max(xs) + 0.1, min(ys) - 0.1, max(ys) + 0.1
+        else:
+            r = max(float(p.get("w", 0.4)), float(p.get("h", 0.4))) * 0.72 + 0.1
+            x0, x1, y0, y1 = float(p["x"]) - r, float(p["x"]) + r, float(p["y"]) - r, float(p["y"]) + r
+        for cx in range(int(math.floor(x0 / cell)), int(math.floor(x1 / cell)) + 1):
+            for cy in range(int(math.floor(y0 / cell)), int(math.floor(y1 / cell)) + 1):
+                pad_grid[(cx, cy)].append(p)
+
     fills_by_layer: dict[int, list[tuple[float, float, float, float, list[list[float]]]]] = defaultdict(list)
     for fl in board.get("fills", []):
         if fl.get("isMask"):
@@ -98,11 +119,12 @@ def check_trace_geometry(board: dict[str, Any]) -> list[dict[str, Any]]:
             fills_by_layer[int(fl["layer"])].append((min(xs) - 0.05, min(ys) - 0.05, max(xs) + 0.05, max(ys) + 0.05, poly))
 
     def is_copper_anchor(x: float, y: float, ly: int) -> bool:
-        for v in vias:
+        gkey = (int(math.floor(x / cell)), int(math.floor(y / cell)))
+        for v in via_grid.get(gkey, ()):
             r = float(v.get("d", 0.4)) * 0.5 + 0.08
             if math.hypot(x - float(v["x"]), y - float(v["y"])) <= r:
                 return True
-        for p in pads:
+        for p in pad_grid.get(gkey, ()):
             if _pt_in_pad(x, y, ly, p):
                 return True
         for x0, y0, x1, y1, poly in fills_by_layer.get(ly, ()):
@@ -115,7 +137,7 @@ def check_trace_geometry(board: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         vx_mm = round(pkey[0] * 0.01, 3)
         vy_mm = round(pkey[1] * 0.01, 3)
-        on_anchor = is_copper_anchor(vx_mm, vy_mm, ly)
+        on_anchor: bool | None = None
         layer_lbl = LAYER_NAMES.get(ly, f"Layer_{ly}")
 
         for i in range(len(vecs)):
@@ -128,8 +150,16 @@ def check_trace_geometry(board: dict[str, Any]) -> list[dict[str, Any]]:
                 dot = max(-1.0, min(1.0, dot))
                 angle_deg = math.degrees(math.acos(dot))
 
-                # Exact 90-degree free-standing bend (degree == 2, not a pad/via tee)
-                if len(vecs) == 2 and not on_anchor and 85.0 <= angle_deg <= 95.0:
+                is_ortho_cand = len(vecs) == 2 and 85.0 <= angle_deg <= 95.0
+                is_acute_cand = 10.0 <= angle_deg < 78.0
+                if not is_ortho_cand and not is_acute_cand:
+                    continue
+                if on_anchor is None:
+                    on_anchor = is_copper_anchor(vx_mm, vy_mm, ly)
+                if on_anchor:
+                    continue
+
+                if is_ortho_cand:
                     diagnostics.append(
                         {
                             "rule_id": "GEOM-ORTHO-90",
@@ -143,8 +173,7 @@ def check_trace_geometry(board: dict[str, Any]) -> list[dict[str, Any]]:
                             "suggested_fix": "Replace the 90° vertex with a 45° chamfer (miter >= 0.35 mm) to improve impedance continuity and etching yield.",
                         }
                     )
-                # Acute angle (< 78 deg) acid-trap junction (not anchored inside a pad)
-                elif not on_anchor and 10.0 <= angle_deg < 78.0:
+                elif is_acute_cand:
                     diagnostics.append(
                         {
                             "rule_id": "GEOM-ACUTE-TRAP",
