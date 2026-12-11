@@ -182,7 +182,18 @@ python -m unittest discover -s tests -v
 }
 ```
 
-配套标准工作流 Skill 见 [skill/SKILL.md](./skill/SKILL.md)，多模型厂商兼容性复现记录模板见 [docs/MODEL_BENCHMARK.md](./docs/MODEL_BENCHMARK.md)。
+配套标准工作流 Skill 见 [skill/SKILL.md](./skill/SKILL.md)，完整提示词模板库见 [docs/PROMPTS.md](./docs/PROMPTS.md)，多模型厂商兼容性复现记录模板见 [docs/MODEL_BENCHMARK.md](./docs/MODEL_BENCHMARK.md)。
+
+### 常用 AI 提示词（复制即用）
+
+- **给自己的板子做打板前全面体检**：
+  > `请使用 jlc-eda-xray-guard 对我的嘉立创工程 <工程路径> 做只读全面审计：运行 audit_board 获取精确坐标诊断单，若本机已装 lceda-pro 则在临时副本跑 run_native_drc，并导出离线审板报告 out/review.audit.html，最后按 ERROR / WARN / 通过项 输出审板结论。`
+- **双 MCP 闭环自动修错（配合官方 `lceda-pro --mcp`）**：
+  > `请遵循 skill/SKILL.md：先调用 audit_board 拿结构化诊断 JSON，再通过官方 lceda-pro 修复所有 ERROR（90° 直角与多路同构错连），修完重跑 audit_board 和 run_native_drc 直到全部退出码为 0 才汇报完成。`
+- **30 秒体验本仓库 4 组正负测试用例（评审专用）**：
+  > `请只读运行本仓库 examples/ 下的 4 套测试工程（buck_40v3a_module、esc_4in1_6layer_65x65、fault_injection_demo、esc_single_40x40），汇总实测退出码与关键诊断，并解释案例 3 中被拦截的隐藏硬件缺陷。`
+
+更多场景（零基础一键装环境、多通道复用专项找茬、局域网 iPad 审板台启动）请见 [docs/PROMPTS.md](./docs/PROMPTS.md)。
 
 ---
 
