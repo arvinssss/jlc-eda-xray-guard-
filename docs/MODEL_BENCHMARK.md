@@ -18,7 +18,7 @@
 | 厂商 | 模型名称与版本 | Agent 宿主 / 调用方式 | 测试版本 (Git Tag/SHA) | Case-1 | Case-2 | Case-3 | Case-4 | 备注 / 复现日志链接 |
 | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
 | 无模型（纯确定性引擎） | N/A（Python 3.10+） | CLI / `unittest` | `v0.1.0` | ✅ PASS | ✅ PASS | ✅ PASS | ✅ PASS | 离线确定性基线，0 Token 消耗 |
-| Google | *(填写具体模型版本)* | Antigravity + MCP | — | 待测 | 待测 | 待测 | 待测 | — |
-| Anthropic | *(填写具体模型版本)* | Claude Code + MCP | — | 待测 | 待测 | 待测 | 待测 | — |
-| DeepSeek | *(填写具体模型版本)* | CLI / MCP | — | 待测 | 待测 | 待测 | 待测 | — |
-| Alibaba Qwen | *(填写具体模型版本)* | QwenCode / MCP | — | 待测 | 待测 | 待测 | 待测 | — |
+| Google | *(填写具体模型版本)* | Antigravity + CLI | — | 待测 | 待测 | 待测 | 待测 | — |
+| Anthropic | *(填写具体模型版本)* | Claude Code + CLI | — | 待测 | 待测 | 待测 | 待测 | — |
+| DeepSeek | *(填写具体模型版本)* | CLI / Python | — | 待测 | 待测 | 待测 | 待测 | — |
+| Alibaba Qwen | *(填写具体模型版本)* | QwenCode + CLI | — | 待测 | 待测 | 待测 | 待测 | — |

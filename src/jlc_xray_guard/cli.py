@@ -17,7 +17,6 @@ from .bundler import build_offline_html
 from .epcb_parser import extract_from_path
 from .isomorphism import verify_isomorphism
 from .lceda_bridge import doctor as bridge_doctor, run_headless_drc
-from .mcp_server import serve_mcp_stdio
 from .rules_gate import run_board_audit
 from .studio_server import serve_studio
 
@@ -111,11 +110,6 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if info["binary"] else 4
 
 
-def _cmd_mcp(_args: argparse.Namespace) -> int:
-    serve_mcp_stdio()
-    return 0
-
-
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="jlc-xray-guard",
@@ -165,9 +159,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc = sub.add_parser("doctor", help="Check official EasyEDA Pro CLI binary and bridge status")
     p_doc.add_argument("--lceda-bin", default=None, help="Override path to lceda-pro / easyeda-pro binary")
     p_doc.set_defaults(func=_cmd_doctor)
-
-    p_mcp = sub.add_parser("mcp", help="Start JSON-RPC 2.0 stdio MCP server for AI coding agents")
-    p_mcp.set_defaults(func=_cmd_mcp)
 
     return ap
 

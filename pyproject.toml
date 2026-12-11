@@ -11,7 +11,7 @@ license = { text = "MIT" }
 authors = [{ name = "Arvin Ambrosius", email = "arvin.ambrosius@gmail.com" }]
 requires-python = ">=3.10"
 dependencies = []
-keywords = ["eda", "pcb", "easyeda", "jlceda", "drc", "hardware-verification", "mcp", "ai-agent"]
+keywords = ["eda", "pcb", "easyeda", "jlceda", "drc", "hardware-verification", "cli", "ai-agent"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

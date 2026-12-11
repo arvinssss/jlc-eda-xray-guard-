@@ -117,41 +117,14 @@ class TestJlcXrayGuard(unittest.TestCase):
         self.assertEqual(res["exit_code"], 4)
         self.assertEqual(res["status"], "UNKNOWN")
 
-    def test_mcp_stdio_protocol_roundtrip(self) -> None:
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(SRC_DIR)
-        reqs = [
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-            {
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/call",
-                "params": {
-                    "name": "audit_board",
-                    "arguments": {"project_path": str(EXAMPLES / "buck_40v3a_module")},
-                },
-            },
-        ]
-        stdin_payload = "\n".join(json.dumps(r) for r in reqs) + "\n"
-        p = subprocess.run(
-            [sys.executable, "-X", "utf8", "-m", "jlc_xray_guard", "mcp"],
-            input=stdin_payload,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=env,
-            timeout=20,
-        )
-        self.assertEqual(p.returncode, 0, p.stderr)
-        resps = [json.loads(ln) for ln in p.stdout.splitlines() if ln.strip()]
-        self.assertEqual(len(resps), 3)
-        self.assertEqual(resps[0]["result"]["serverInfo"]["name"], "jlc-eda-xray-guard")
-        tool_names = {t["name"] for t in resps[1]["result"]["tools"]}
-        self.assertTrue({"audit_board", "check_isomorphism", "inspect_board", "run_native_drc", "export_audit_html"} <= tool_names)
-        call_payload = json.loads(resps[2]["result"]["content"][0]["text"])
-        self.assertTrue(call_payload["pass"])
-        self.assertEqual(call_payload["board"]["title"], "buck_40v3a_module")
+    def test_direct_python_sdk_exports(self) -> None:
+        import jlc_xray_guard as jxg
+
+        board = jxg.extract_from_path(EXAMPLES / "buck_40v3a_module")
+        self.assertEqual(board["meta"]["title"], "buck_40v3a_module")
+        res = jxg.run_board_audit(EXAMPLES / "buck_40v3a_module")
+        self.assertTrue(res["pass"])
+        self.assertEqual(res["summary"]["errors"], 0)
 
 
 if __name__ == "__main__":
