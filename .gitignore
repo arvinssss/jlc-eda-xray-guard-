@@ -1,0 +1,39 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local secrets & runtime state
+.env
+.env.*
+*.key
+*.pem
+live_focus.json
+reviews_db.json
+debug.log
+*.log
+
+# Backups, temp outputs & proprietary docs
+*.bak
+*.orig
+*.tmp
+*_backup*
+*.pdf
+*.sqlite
+*.db
+
+# Generated standalone reports
+*.audit.html
+out/
+tmp/
+.DS_Store
+Thumbs.db
