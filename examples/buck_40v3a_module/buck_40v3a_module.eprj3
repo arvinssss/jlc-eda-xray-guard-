@@ -1,0 +1,96 @@
+{
+  "name": "buck_40v3a_module",
+  "owner_uuid": "",
+  "creator_uuid": "",
+  "created_at": "2026-11-26 18:08:13",
+  "updated_at": "2026-11-26 18:08:13",
+  "modifier_uuid": "",
+  "content": "40V/3A synchronous buck power stage reference module (16 components, 27x18.4mm)",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "976c80c54bb5bfa7",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "96fc552cfb295011": {
+        "uuid": "96fc552cfb295011",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "1ceae07a7a790741": {
+        "uuid": "1ceae07a7a790741",
+        "name": "Schematic1",
+        "board": "96fc552cfb295011",
+        "source": "",
+        "version": "1796259655270",
+        "updateTime": 1796259655270
+      }
+    },
+    "sheets": {
+      "1ada8ad07c4cabed": {
+        "uuid": "1ada8ad07c4cabed",
+        "title": "P1_SY8303_Buck_Module",
+        "schematic_uuid": "1ceae07a7a790741",
+        "zIndex": 1,
+        "source": "",
+        "version": "1796259655270",
+        "updateTime": 1796259655270
+      }
+    },
+    "pcbs": {
+      "277196b46f4e6ddc": {
+        "uuid": "277196b46f4e6ddc",
+        "title": "PCB1",
+        "board": "96fc552cfb295011",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1795762262564",
+        "updateTime": 1795762262564
+      }
+    },
+    "panels": {
+      "e733a12b4a0b3f4c": {
+        "uuid": "e733a12b4a0b3f4c",
+        "title": "Panel1",
+        "zIndex": null
+      }
+    },
+    "blockSymbols": {},
+    "owner": {
+      "uuid": ""
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "976c80c54bb5bfa7",
+    "settings": {
+      "UNIVERSAL": {
+        "dataType": "UNIVERSAL",
+        "data": {
+          "allowLibRename": true,
+          "defaultNetName": true,
+          "wireMultipleNet": true,
+          "netFlagCrossLayerConnection": true,
+          "netLabelCrossPageConnection": true,
+          "busGenerateNetClass": true,
+          "relevanceDisplayRow": "SINGLE",
+          "relevanceBelongSchPage": "NAME",
+          "relevanceLocation": "ZONE",
+          "multipartCrossLayer": true,
+          "nonElectronicAddIntoBom": false,
+          "nonElectronicUpdatePcb": false
+        }
+      }
+    }
+  }
+}

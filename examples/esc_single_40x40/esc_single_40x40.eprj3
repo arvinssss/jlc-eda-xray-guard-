@@ -1,0 +1,108 @@
+{
+  "name": "esc_single_40x40",
+  "owner_uuid": "",
+  "creator_uuid": "",
+  "created_at": "2026-11-09 18:22:43",
+  "updated_at": "2026-11-09 18:22:43",
+  "modifier_uuid": "",
+  "content": "Single-channel 40x40mm BLDC ESC baseline project (55 components)",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "68e2c31cf7c92b4b",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "b1927046794fe146": {
+        "uuid": "b1927046794fe146",
+        "title": "Board1",
+        "zIndex": 82
+      }
+    },
+    "schematics": {
+      "2e9f358f72b5ffbb": {
+        "uuid": "2e9f358f72b5ffbb",
+        "name": "Schematic1",
+        "board": "b1927046794fe146",
+        "source": "",
+        "version": "1795008804871",
+        "updateTime": 1795008804871
+      }
+    },
+    "sheets": {
+      "5a315a71bea122d1": {
+        "uuid": "5a315a71bea122d1",
+        "title": "P1_Power_Sense",
+        "schematic_uuid": "2e9f358f72b5ffbb",
+        "zIndex": 1,
+        "source": "",
+        "version": "1795008780367",
+        "updateTime": 1795008780367
+      },
+      "54ef9cfe82c04782": {
+        "uuid": "54ef9cfe82c04782",
+        "title": "P2_MCU_Control",
+        "schematic_uuid": "2e9f358f72b5ffbb",
+        "zIndex": 2,
+        "source": "",
+        "version": "1795008789523",
+        "updateTime": 1795008789523
+      },
+      "afddc3ab29b2b06f": {
+        "uuid": "afddc3ab29b2b06f",
+        "title": "P3_Inverter_Bridge",
+        "schematic_uuid": "2e9f358f72b5ffbb",
+        "zIndex": 3,
+        "source": "",
+        "version": "1795008804871",
+        "updateTime": 1795008804871
+      }
+    },
+    "pcbs": {
+      "76ea0473638263ca": {
+        "uuid": "76ea0473638263ca",
+        "title": "PCB1",
+        "board": "b1927046794fe146",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1795768727201",
+        "updateTime": 1795768727201
+      }
+    },
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {
+      "uuid": ""
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "68e2c31cf7c92b4b",
+    "settings": {
+      "UNIVERSAL": {
+        "dataType": "UNIVERSAL",
+        "data": {
+          "allowLibRename": true,
+          "defaultNetName": true,
+          "wireMultipleNet": true,
+          "netFlagCrossLayerConnection": true,
+          "netLabelCrossPageConnection": true,
+          "busGenerateNetClass": true,
+          "relevanceDisplayRow": "SINGLE",
+          "relevanceBelongSchPage": "NAME",
+          "relevanceLocation": "ZONE",
+          "multipartCrossLayer": true,
+          "nonElectronicAddIntoBom": false,
+          "nonElectronicUpdatePcb": false
+        }
+      }
+    }
+  }
+}
