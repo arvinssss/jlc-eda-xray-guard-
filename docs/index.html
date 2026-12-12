@@ -204,6 +204,9 @@
       <button class="tab-btn" data-tab="report" role="tab">
         <span>📊 10关体检 &amp; C++20</span><span class="pill p-cpp">3.89ms</span>
       </button>
+      <button class="tab-btn" data-tab="sim" role="tab">
+        <span>🌡️ 多物理场仿真</span><span class="pill p-3d">4-PDE</span>
+      </button>
     </nav>
 
     <div class="actions">
@@ -240,6 +243,10 @@
     <section class="pane" id="pane-report">
       <iframe id="frame-report" data-src="./report.html" title="10-Gate Audit & C++20 Benchmark Report"></iframe>
     </section>
+
+    <section class="pane" id="pane-sim">
+      <iframe id="frame-sim" data-src="./sim_lab.html" title="Multi-Physics PCB Simulation Laboratory"></iframe>
+    </section>
   </main>
 
   <div class="tip-pill" id="goldenTip">
@@ -268,6 +275,10 @@
           <strong>4. 10 关离线门禁 &amp; C++20 AVX-512 (3.89ms) 交互看板</strong>
           <span>4 块实板对比、原理图↔PCB 841 脚对账结果，以及可拖动的板厂工艺阈值滑块（实时重演 PASS ↔ BLOCKED 翻转与 CLI 参数生成）。</span>
         </div>
+        <div class="guide-item" data-jump="sim">
+          <strong>5. 多物理场数值仿真实验室（热 / 电磁 / 压降 / LTspice）</strong>
+          <span>真实 2.5D DELPHI 红外热成像（支持直接在板上点击钻散热过孔实时看降温）、实时 2D FDTD 麦克斯韦电磁波、2D Laplace 铜皮压降与 LTspice 瞬态示波器。</span>
+        </div>
       </div>
       <div class="modal-foot">
         <span>全部板卡均已脱敏，不含任何个人隐私或本地敏感路径</span>
@@ -279,7 +290,7 @@
   <script>
   (function () {
     'use strict';
-    const VALID = ['golden', 'faulty', '3d', 'report'];
+    const VALID = ['golden', 'faulty', '3d', 'report', 'sim'];
     const loaded = {};
     let tipDismissed = false;
 

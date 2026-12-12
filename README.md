@@ -6,17 +6,17 @@
 **不管是高端电源、单片机/FPGA 核心板、多串 BMS、工业采集板还是功率驱控——把「0-DRC 却上电翻车」扼杀在打板之前。**
 
 <p>
-  <a href="https://arvinssss.github.io/jlc-eda-xray-guard-/"><img src="https://img.shields.io/badge/Live%20Demo-四合一在线审板台-EC4899?style=for-the-badge" alt="Live Demo" /></a>
+  <a href="https://arvinssss.github.io/jlc-eda-xray-guard-/"><img src="https://img.shields.io/badge/Live%20Demo-五合一在线审板与仿真台-EC4899?style=for-the-badge" alt="Live Demo" /></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B%20零第三方依赖-38BDF8?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+ Zero Deps" />
   <img src="https://img.shields.io/badge/C%2B%2B20-跨平台%20SIMD%20(3.5ms)-F97316?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++20 SIMD" />
   <img src="https://img.shields.io/badge/EasyEDA%20Pro-v4.1.70%2B%20实测%20v4.1.128-10B981?style=for-the-badge" alt="EasyEDA Pro v4.1.128" />
-  <img src="https://img.shields.io/badge/Tests-39%2F39%20Passing-22C55E?style=for-the-badge" alt="39/39 Passing" />
+  <img src="https://img.shields.io/badge/Tests-44%2F44%20Passing-22C55E?style=for-the-badge" alt="44/44 Passing" />
   <img src="https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge" alt="MIT License" />
 </p>
 
 > **🌐 免安装直接体验（纯浏览器本地运行 · 0 后端 · 0 上传 · 支持直接拖入你自己的 `.epcb2` / `.epro2`）：**
 >
-> **[🚀 打开四合一审板驾驶舱](https://arvinssss.github.io/jlc-eda-xray-guard-/)** &nbsp;｜&nbsp; **[🔬 2D 高密板透视 (`#golden`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#golden)** &nbsp;｜&nbsp; **[🚨 0-DRC 故障实战拦截 (`#faulty`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#faulty)** &nbsp;｜&nbsp; **[🧊 3D 悬空电流动画 (`#3d`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#3d)** &nbsp;｜&nbsp; **[📊 10关体检 & C++20 看板 (`#report`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#report)**
+> **[🚀 打开五合一审板与仿真驾驶舱](https://arvinssss.github.io/jlc-eda-xray-guard-/)** &nbsp;｜&nbsp; **[🔬 2D 透视台 (`#golden`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#golden)** &nbsp;｜&nbsp; **[🚨 0-DRC 故障拦截 (`#faulty`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#faulty)** &nbsp;｜&nbsp; **[🧊 3D 电流动画 (`#3d`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#3d)** &nbsp;｜&nbsp; **[📊 10关看板 (`#report`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#report)** &nbsp;｜&nbsp; **[🌡️ 多物理场实算实验室 (`#sim`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#sim)**
 
 <br/>
 
@@ -69,7 +69,7 @@ flowchart LR
 
 | 以前有多痛（大白话） | 本工具怎么帮你解决 | 实测效果 |
 | :--- | :--- | :--- |
-| 密板子放满 200+ 颗器件，摆完才发现大功率器件挡死了控制/采样走线、QFN 旁边扇不出过孔，或者多相电源/多路功放有一路摆歪、极性摆反。 | • **C++20 布局冲突加速核（`pcb_placer_turbo`）**：把元件重叠、丝印撞件、功率障壁、QFN 过孔货架、Top↔Bottom 翻面互换、32×32 拥塞热力图全部量化求解。<br/>• **2×2 同步锁视角找茬（`studio` / `bundle`）**：把多通道重复模块同比例尺并排放大，拖动缩放完全同步。 | 冲突扫描速度达 **6,850 万次/秒**（50,000 次全检 **`0.73 ms`**）；多路器件极性/丝印错位肉眼 **1 秒定位**。 |
+| 密板子放满 200+ 颗器件，摆完才发现大功率器件挡死了控制/采样走线、黄框互咬、QFN 旁边扇不出过孔，或者多相电源/多路功放有一路摆歪、极性摆反。 | • **离线 L1/L2 正向布局纯黄框门禁（`layout-check`）**：50 ms 离线查塑封体碰撞 + Layer 3 纯黄框净距（`≥ 0.10 mm`）+ 不压焊盘，撞件直接输出**单轴正交推开向量 `push`**。<br/>• **C++20 布局冲突加速核（`pcb_placer_turbo`）** + **2×2 同步锁视角找茬（`studio` / `bundle`）**。 | 50 ms 给出精确 `push` 避让毫米向量；C++20 冲突扫描 **6,850 万次/秒**；四路极性/丝印错位肉眼 **1 秒定位**。 |
 
 ---
 
@@ -85,7 +85,7 @@ flowchart LR
 
 | 以前有多痛（大白话） | 本工具怎么帮你解决 | 实测效果 |
 | :--- | :--- | :--- |
-| 电源/地平面被密密麻麻的过孔切成了「孤岛」或「一丝细铜颈」，大电流一过直接烧黑板子；发板前没法拿万用表实测通断和分压阻值。 | • **C++20 4 线程 `0.10 mm` 形态学铜颈预审**：自动识别地网与主电源面（支持 `--gnd-net` / `--pwr-net` 指定），做形态学腐蚀提前暴露孤岛和细铜颈。<br/>• **任意板卡 3D 悬空 Z 轴炸开（`view3d`）**：把多层铜皮在空中拉悬浮，点击任意网络看 3D 脉冲流穿层走向。<br/>• **冷态虚拟数字万用表（DMM）+ 官方隔离 DRC（`drc`）**：发厂前模拟表笔测阻值/通断/二极管压降，并在临时副本上调用官方 `lceda-pro` 做最终原生 DRC 盖章（永不污染原工程）。 | 4 层平面形态学预审仅 **`8.7 ms`**；单文件离线 HTML 双击即可在电脑或平板上完成发厂前逐脚打卡终审。 |
+| 电源/地平面被密密麻麻的过孔切成了「孤岛」或「一丝细铜颈」，大电流一过直接烧黑板子；官方 CLI 又不支持热/电磁/SPICE 仿真，发厂前两眼一抹黑。 | • **解耦多物理场数值仿真实验室（`sim`）**：补齐官方 CLI 空白——实算 2D Laplace 铜皮电流密度/压降、2.5D DELPHI 芯片结温热成像（网页支持直接点击钻热过孔）、3D PEEC + 2D FDTD 麦克斯韦电磁近场与本机 LTspice 瞬态示波器。<br/>• **C++20 4 线程 `0.10 mm` 形态学铜颈预审（`native-audit`）** + **3D 悬空 Z 轴炸开（`view3d`）** + **虚拟万用表 + 防幻觉脚本执行/出生产包（`lint` / `invoke` / `lcsc` / `pack` / `drc`）**。 | 电源板 2.5D 热仿真能量守恒误差 `0.0%`（加 18 热过孔结温 `162.4°C → 98.3°C`）；地平面跨分割 EMI 实测恶化 `+14.2 dB`；一键出 Gerber/BOM/CPL 并校验 SHA-256。 |
 
 ---
 
@@ -225,24 +225,32 @@ jlc-xray-guard bundle <你的工程路径> -o out/studio.html
 
 ---
 
-## 六、完整 12 条命令速查 & 公开实板复现
+## 六、解耦架构与 18 条完整命令速查
 
-### 6.1 命令行总览
+所有核心能力按**高内聚、低耦合独立子包**拆分（核心审板/对账/布局/静态校验均 0 第三方依赖；多物理场 `physics` 与 `native/` C++20 按需可选，互不绑架）：
 
-| 命令 | 一句话用途 | 示例 |
-| :--- | :--- | :--- |
-| `audit <path>` | 10 关离线几何 + DFM + 6-Hop 同构审计（支持 7 项板厂阈值覆盖） | `jlc-xray-guard audit examples/buck_40v3a_module --json` |
-| `schdiff <eprj3>` | 离线原理图 `.esch2` ↔ PCB 逐脚网表双向对账 | `jlc-xray-guard schdiff examples/fault_injection_demo --json` |
-| `iso <path>` | 单独运行 G45 6-Hop 多通道重复电路同构证明 | `jlc-xray-guard iso examples/fault_injection_demo --allow-diff U_M*.9` |
-| `report <path> -o <html>` | 任意板卡生成零外链 10 关 + 阈值滑块交互体检报告 | `jlc-xray-guard report examples/esc_4in1_6layer_65x65 -o out/report.html` |
-| `view3d <path> -o <html>` | 任意板卡生成零外链 3D 悬空栈层炸开 + 网络高亮网页 | `jlc-xray-guard view3d examples/esc_4in1_6layer_65x65 -o out/board3d.html` |
-| `bundle <path> -o <html>` | 导出零依赖 2D X-Ray 审板台（`--blank` 导出通用空白拖放版） | `jlc-xray-guard bundle examples/esc_4in1_6layer_65x65 -o out/studio.html` |
-| `native-audit <path>` | 运行可选 C++20 连续间距 + 铜颈审计（支持 `--gnd-net` / `--pwr-net`） | `jlc-xray-guard native-audit examples/esc_4in1_6layer_65x65 --json` |
-| `drc <eprj3>` | 在临时隔离副本上调用官方 `lceda-pro --headless` 原生 DRC | `jlc-xray-guard drc examples/buck_40v3a_module --json` |
-| `studio` | 启动本地交互式 2D X-Ray 审板 HTTP 服务（支持局域网平板） | `jlc-xray-guard studio --root examples --port 8765` |
-| `extract <path>` | 导出底层精确解析几何、底层镜像校准焊盘与网表 JSON | `jlc-xray-guard extract examples/buck_40v3a_module -o out/board.json` |
-| `doctor` | 一次性检查官方 `lceda-pro` CLI 与 C++20 原生内核就绪状态 | `jlc-xray-guard doctor` |
-| `plan` *(垂直扩展插件示例)* | 红黑榜选料顾问 + MCU 零冲突引脚规划示例（内置飞控样例，可自行换料表） | `jlc-xray-guard plan --catalog` / `jlc-xray-guard plan --json` |
+### 6.1 命令行总览（18 条命令）
+
+| 命令 | 所属解耦模块 | 一句话用途 |
+| :--- | :---: | :--- |
+| `audit <path>` | `rules_gate` | 10 关离线几何 + DFM + 6-Hop 同构审计（支持 7 项板厂阈值覆盖） |
+| `schdiff <eprj3>` | `sch_diff` | 离线原理图 `.esch2` ↔ PCB 逐脚网表双向对账 |
+| `iso <path>` | `isomorphism` | 单独运行 G45 6-Hop 多通道重复电路同构证明 |
+| `layout-check <path>` | `courtyard` | 50 ms 离线 L1 塑封体 + L2 纯黄框正向布局门禁，输出正交 `push` 推开向量 |
+| `sim <path> -o lab.html` | `physics` *(可选 numpy/scipy)* | 4 求解器真实多物理场数值仿真（Laplace 压降 / 2.5D DELPHI 热场 / FDTD 电磁 / LTspice） |
+| `report <path> -o <html>` | `report_builder` | 任意板卡生成零外链 10 关 + 阈值滑块交互体检报告 |
+| `view3d <path> -o <html>` | `view3d_builder` | 任意板卡生成零外链 3D 悬空栈层炸开 + 网络高亮网页 |
+| `bundle <path> -o <html>` | `bundler` | 导出零依赖 2D X-Ray 审板台（`--blank` 导出通用空白拖放版） |
+| `native-audit <path>` | `native/` *(可选 C++20)* | 3.5 ms 跨平台 C++20 连续间距 + 铜颈审计（支持 `--gnd-net` / `--pwr-net`） |
+| `lint <js_path>` | `eda_exec` | 5 ms 离线静态校验 JS 的 `eda.*` API 方法名（跑编辑器前消灭 AI 幻觉） |
+| `invoke <script.js>` | `eda_exec` | 先自动 `lint`，再通过官方 `lceda-pro` 隔离执行脚本（默认只读副本，防误改） |
+| `lcsc <query>` | `eda_exec` | 在线查询立创商城 C 编号/关键字的真符号、封装、引脚与 3D 模型 |
+| `pack <eprj3> -o <dir>` | `eda_exec` | 从隔离副本导出 Gerber / BOM / CPL 生产包并核验 ZIP 魔数与 SHA-256 |
+| `drc <eprj3>` | `lceda_bridge` | 在临时隔离副本上调用官方 `lceda-pro --headless` 原生 DRC |
+| `studio` | `studio_server` | 启动本地交互式 2D X-Ray 审板 HTTP 服务（支持局域网平板） |
+| `extract <path>` | `epcb_parser` | 导出底层精确解析几何、底层镜像校准焊盘与网表 JSON |
+| `doctor` | `lceda_bridge` + `native` | 一次性检查官方 `lceda-pro` CLI 与 C++20 原生内核就绪状态 |
+| `plan` *(垂直插件示例)* | `fc_planner` | 可扩展红黑榜选料顾问 + MCU 零冲突引脚规划示例（可按需换料表） |
 
 ### 6.2 仓库内置 4 套零隐私公开实板（克隆后直接复现）
 
@@ -279,7 +287,7 @@ jlc-xray-guard bundle <你的工程路径> -o out/studio.html
    ```
    实测稳定召回：`2× GEOM-ORTHO-90`、`6× GEOM-ACUTE-TRAP`、`135× GEOM-NON-OCTILINEAR`、`83× GEOM-NARROW-TRACE`、`4× TOPO-DANGLING-STUB`、`18× GEOM-VIA-IN-PAD`。
 
-**运行全套 39 项自动化单测**：
+**运行全套 44 项自动化单测**：
 ```bash
 python -m unittest discover -s tests -v
 ```
@@ -332,7 +340,7 @@ build_view3d_html("examples/esc_4in1_6layer_65x65", output_path="out/board3d.htm
 | T3 | 故障注入板与旧工艺板 10 关规则全召回精准拦截 | `jlc-xray-guard audit examples/fault_injection_demo --allow-diff U_M*.9` | 拦截 `GEOM-ORTHO-90` + `ISO-6HOP`，退出码 `2` | ✅ |
 | T4 | 原理图 `.esch2` 只读解析 + SCH↔PCB 逐脚对账 | `jlc-xray-guard schdiff examples/fault_injection_demo --json` | 黄金板 841 脚 0 误报；故障板精准命中错网，`< 800 ms` | ✅ |
 | T5 | 任意板卡零外链交互报告 / 3D 栈层透视 / 2D 审板台导出 | `jlc-xray-guard report` / `view3d` / `bundle` | 3 块不同尺寸/层数实板端到端通过，外部 CDN 严格为 `0` | ✅ |
-| T6 | 跨平台 C++20 自动识平面加速核 + 官方隔离 DRC + 39 项单测 | `python -m unittest discover -s tests -v` | **39/39 全绿**；`GND/PGND/+3V3/VIN_48V/VBAT_BUS` 自动识别实测通过 | ✅ |
+| T6 | 跨平台 C++20 + 多物理场 `sim` + 布局 `layout-check` + `lint/invoke` + 44 项单测 | `python -m unittest discover -s tests -v` | **44/44 全绿**；零外链多物理场 HTML、黄框 `push` 向量、API 静态防幻觉校验全部实测通过 | ✅ |
 
 - **开源协议**：本项目基于 [MIT License](./LICENSE) 开源。
 - **工程免责声明**：本工具提供的离线几何/DFM 门禁、6-Hop 同构证明、原理图对账与虚拟万用表均为辅助硬件审板手段；**生产发厂前仍须以嘉立创 EDA 原生 DRC 与打样实测结果为准**。

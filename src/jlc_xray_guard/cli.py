@@ -240,6 +240,138 @@ def _cmd_native_audit(args: argparse.Namespace) -> int:
     return 0 if passed else 2
 
 
+def _cmd_sim(args: argparse.Namespace) -> int:
+    from .physics import run_multiphysics_sim
+
+    res = run_multiphysics_sim(
+        args.project,
+        before_path=args.before,
+        solvers=args.solvers,
+        i_out_a=args.iout,
+        output_html=args.output,
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        sa = res["solvers_available"]
+        print(
+            f"Multi-Physics Lab | Board: {res['project']} ({res['board_mm'][0]}x{res['board_mm'][1]} mm) | "
+            f"Thermal/Laplace={sa['thermal_laplace']} | EMI/FDTD={sa['emi_fdtd']} | SPICE={sa['spice']}"
+        )
+        if res.get("thermal_summary"):
+            print(f"  Thermal: {res['thermal_summary']}")
+        if res.get("emi_summary"):
+            print(f"  EMI    : {res['emi_summary']}")
+        for w in res.get("warnings") or []:
+            print(f"  [WARN] {w}")
+        if res.get("html"):
+            print(f"  HTML   : {res['html']}")
+    return int(res.get("exit_code", 4))
+
+
+def _cmd_layout_check(args: argparse.Namespace) -> int:
+    from .courtyard import run_layout_check
+
+    res = run_layout_check(
+        args.project,
+        silk_box=not args.no_silk_box,
+        body=not args.no_body,
+        min_gap_mm=args.min_gap,
+        min_silk_box_mm=args.min_silk_box,
+        min_edge_mm=args.min_edge,
+        min_copper_mm=args.min_copper,
+        strict=args.strict,
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        d = res.get("data") or {}
+        print(
+            f"Layout Courtyard Gate | Status: {res['status']} | Components: {d.get('componentCount', 0)} | "
+            f"Body collisions: {len(d.get('collisions', []))} | Silk-box violations: {len(d.get('silkBoxViolations', []))} | "
+            f"Min silk-box gap: {d.get('minSilkBoxGapMm')} mm"
+        )
+        for msg in (res.get("fatal") or [])[:15]:
+            print(f"  [FATAL] {msg}")
+        for msg in (res.get("warn") or [])[:10]:
+            print(f"  [WARN] {msg}")
+        print(f"LAYOUT_PASS = {res['pass']}")
+    return int(res.get("exit_code", 2))
+
+
+def _cmd_lint(args: argparse.Namespace) -> int:
+    from .eda_exec import lint_js
+
+    res = lint_js(args.target)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"Static EasyEDA JS API Lint | Files: {res['files_checked']} | "
+            f"Indexed classes: {res.get('indexed_classes', 0)} | Issues: {res.get('issue_count', 0)}"
+        )
+        for iss in (res.get("issues") or [])[:25]:
+            print(f"  [{iss['level'].upper()}] {iss['file']}:{iss['line']} {iss['snippet']} — {iss['message']}")
+        print(f"LINT_PASS = {res['pass']}")
+    return int(res.get("exit_code", 2))
+
+
+def _cmd_invoke(args: argparse.Namespace) -> int:
+    from .eda_exec import invoke_js_script
+
+    parsed_args = json.loads(args.args) if args.args else None
+    res = invoke_js_script(
+        args.script,
+        project_path=args.project,
+        args=parsed_args,
+        read_only=not args.writable,
+        skip_lint=args.skip_lint,
+        lceda_bin=args.lceda_bin,
+        timeout=args.timeout,
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(f"EasyEDA Invoke | Status: {res['status']} (exit {res['exit_code']})")
+        if res.get("error"):
+            print(f"  Error: {res['error']}")
+    return int(res.get("exit_code", 4))
+
+
+def _cmd_lcsc(args: argparse.Namespace) -> int:
+    from .eda_exec import query_lcsc
+
+    res = query_lcsc(args.query, limit=args.limit, lceda_bin=args.lceda_bin, timeout=args.timeout)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(f"LCSC Query ({args.query}) | Status: {res['status']} (exit {res['exit_code']})")
+        if res.get("error"):
+            print(f"  Error: {res['error']}")
+    return int(res.get("exit_code", 4))
+
+
+def _cmd_pack(args: argparse.Namespace) -> int:
+    from .eda_exec import export_fab_pack
+
+    res = export_fab_pack(
+        args.project,
+        args.output,
+        prefix=args.prefix,
+        lceda_bin=args.lceda_bin,
+        timeout=args.timeout,
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(f"Fab Pack Export | Status: {res['status']} (exit {res['exit_code']})")
+        for f in res.get("files") or []:
+            print(f"  [{f['kind']}] {f['name']} ({f['bytes']:,} B, sha256={f['sha256'][:12]}...)")
+        if res.get("error"):
+            print(f"  Error: {res['error']}")
+    return int(res.get("exit_code", 4))
+
+
 def _cmd_studio(args: argparse.Namespace) -> int:
     roots = [Path(r) for r in args.root] if args.root else None
     serve_studio(host=args.host, port=args.port, extra_roots=roots)
@@ -377,6 +509,60 @@ def build_parser() -> argparse.ArgumentParser:
     p_nat.add_argument("--no-pours", action="store_true", help="Skip 4-plane morphological pour neck-down audit")
     p_nat.add_argument("--json", action="store_true", help="Output JSON")
     p_nat.set_defaults(func=_cmd_native_audit)
+
+    p_sim = sub.add_parser("sim", help="Run decoupled multi-physics numerical simulation (Thermal/Laplace/EMI/SPICE)")
+    p_sim.add_argument("project", help="Path to .eprj3 project folder, .eprj3 file, or .epcb2")
+    p_sim.add_argument("-o", "--output", default=None, help="Output zero-CDN Multi-Physics Lab HTML path")
+    p_sim.add_argument("--before", default=None, help="Optional baseline board path for before/after comparison")
+    p_sim.add_argument("--solvers", default="thermal,emi,laplace,spice", help="Comma-separated solvers (default: thermal,emi,laplace,spice)")
+    p_sim.add_argument("--iout", type=float, default=3.0, help="Load current in Amps for thermal/Laplace PDE (default: 3.0)")
+    p_sim.add_argument("--json", action="store_true", help="Output JSON")
+    p_sim.set_defaults(func=_cmd_sim)
+
+    p_lay = sub.add_parser("layout-check", help="Run offline L1 body + L2 pure silk-box placement courtyard gate with push vectors")
+    p_lay.add_argument("project", help="Path to .eprj3 folder, .eprj3 file, or .epcb2")
+    p_lay.add_argument("--no-silk-box", action="store_true", help="Disable L2 pure silk-box (Layer 3) clearance check")
+    p_lay.add_argument("--no-body", action="store_true", help="Disable L1 body (Layer 48) mode")
+    p_lay.add_argument("--min-gap", type=float, default=0.35, help="Minimum courtyard gap warning in mm (default 0.35)")
+    p_lay.add_argument("--min-silk-box", type=float, default=0.10, help="Minimum pure silk-box gap in mm (default 0.10)")
+    p_lay.add_argument("--min-edge", type=float, default=0.50, help="Minimum component-to-edge margin in mm (default 0.50)")
+    p_lay.add_argument("--min-copper", type=float, default=0.20, help="Minimum inter-component copper gap in mm (default 0.20)")
+    p_lay.add_argument("--strict", action="store_true", help="Escalate tight-gap warnings to fatal")
+    p_lay.add_argument("--json", action="store_true", help="Output JSON")
+    p_lay.set_defaults(func=_cmd_layout_check)
+
+    p_lnt = sub.add_parser("lint", help="Offline static validation of EasyEDA Pro JS `eda.*` API calls (~5 ms)")
+    p_lnt.add_argument("target", help="Path to a .js file or directory of .js scripts")
+    p_lnt.add_argument("--json", action="store_true", help="Output JSON")
+    p_lnt.set_defaults(func=_cmd_lint)
+
+    p_inv = sub.add_parser("invoke", help="Lint and execute a JS script via official headless `lceda-pro` CLI")
+    p_inv.add_argument("script", help="Path to .js script to execute")
+    p_inv.add_argument("--project", default=None, help="Optional .eprj3 project path")
+    p_inv.add_argument("--args", default=None, help="Optional JSON object string passed to script via --args")
+    p_inv.add_argument("--writable", action="store_true", help="Operate directly on target project instead of isolated temp clone")
+    p_inv.add_argument("--skip-lint", action="store_true", help="Skip offline static API lint before execution")
+    p_inv.add_argument("--lceda-bin", default=None, help="Override path to lceda-pro binary")
+    p_inv.add_argument("--timeout", type=int, default=90, help="Execution timeout in seconds")
+    p_inv.add_argument("--json", action="store_true", help="Output JSON")
+    p_inv.set_defaults(func=_cmd_invoke)
+
+    p_lc = sub.add_parser("lcsc", help="Query LCSC part symbol/footprint/pins/3D via official `lceda-pro` CLI")
+    p_lc.add_argument("query", help="LCSC part code (e.g. C82351) or keyword")
+    p_lc.add_argument("--limit", type=int, default=8, help="Max results (default 8)")
+    p_lc.add_argument("--lceda-bin", default=None, help="Override path to lceda-pro binary")
+    p_lc.add_argument("--timeout", type=int, default=60, help="Timeout in seconds")
+    p_lc.add_argument("--json", action="store_true", help="Output JSON")
+    p_lc.set_defaults(func=_cmd_lcsc)
+
+    p_pk = sub.add_parser("pack", help="Export Gerber/BOM/CPL manufacturing pack from isolated clone with SHA-256 verification")
+    p_pk.add_argument("project", help="Path to .eprj3 folder or .eprj3 file")
+    p_pk.add_argument("-o", "--output", required=True, help="Output directory for exported manufacturing files")
+    p_pk.add_argument("--prefix", default="fab", help="Output file prefix (default: fab)")
+    p_pk.add_argument("--lceda-bin", default=None, help="Override path to lceda-pro binary")
+    p_pk.add_argument("--timeout", type=int, default=120, help="Timeout in seconds")
+    p_pk.add_argument("--json", action="store_true", help="Output JSON")
+    p_pk.set_defaults(func=_cmd_pack)
 
     p_stu = sub.add_parser("studio", help="Start interactive PCB X-Ray Audit Studio Web Server")
     p_stu.add_argument("--host", default="127.0.0.1", help="Bind host (use 0.0.0.0 for LAN / iPad access)")

@@ -4,13 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jlc-eda-xray-guard"
-version = "0.2.0"
-description = "Deterministic PCB audit guardrail, 6-hop multi-channel isomorphism verifier, virtual DMM, and interactive X-Ray review studio for EasyEDA Pro (JLCEDA Pro)."
+version = "0.3.0"
+description = "Deterministic PCB audit guardrail, 6-hop multi-channel isomorphism verifier, offline SCH-vs-PCB reconciliation, courtyard placement gate, multi-physics simulation lab, and controlled EasyEDA Pro CLI bridge."
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Arvin Ambrosius", email = "arvin.ambrosius@gmail.com" }]
 requires-python = ">=3.10"
 dependencies = []
+
+[project.optional-dependencies]
+physics = ["numpy>=1.24", "scipy>=1.10"]
 keywords = ["eda", "pcb", "easyeda", "jlceda", "drc", "hardware-verification", "cli", "ai-agent"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -31,4 +34,4 @@ jlc-xray-guard = "jlc_xray_guard.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-jlc_xray_guard = ["web/*"]
+jlc_xray_guard = ["web/*", "eda_exec/api_index.json", "eda_exec/scripts/*.js"]

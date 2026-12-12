@@ -16,22 +16,28 @@ This repository is **100% model-agnostic and tool-agnostic**. Any AI coding agen
 | `2` | `FAIL` (real geometry / DFM / 6-hop / SCH-vs-PCB / DRC violations) | Report exact `rule_id`, `layer`, `net`, `xy_mm`, `reason`, `suggested_fix`. |
 | `4` | `UNKNOWN` / `NOT_BUILT` (`lceda-pro` or optional C++20 native lib missing) | Report honestly as unverified/not built; **NEVER treat `4` as `PASS`**. |
 
-## 3. Complete CLI Command Map (All Work on Arbitrary EasyEDA Pro Boards)
+## 3. Complete CLI Command Map (18 Decoupled Commands · Any EasyEDA Pro Board)
 
-Accepts `.eprj3` project folders, `.eprj3` files, standalone `.epcb2`, or `.epro2` archives:
+Accepts `.eprj3` project folders, `.eprj3` files, standalone `.epcb2`, or `.epro2` archives. Core audit/reconciliation/courtyard/lint/view commands need **zero third-party pip packages**:
 
-| Command | Mode | Purpose |
+| Command | Pillar (Decoupled) | Purpose |
 | :--- | :---: | :--- |
-| `audit <path> --json` | Offline Python | 10-gate geometry + DFM + 6-hop multi-channel isomorphism (`--allow-diff`, `--via-annular`, `--via-wall`, `--edge-clearance`, `--min-trace-warn`, `--min-trace-error`, `--same-net-overlap`, `--snap-eps`). |
-| `schdiff <eprj3> --json` | Offline Python | Read-only `.esch2` parser + DSU netlist reconciliation vs PCB (missing refs/pins, pin net mismatches, unsynced nets). |
-| `iso <path> --json` | Offline Python | Standalone G45 6-hop multi-channel isomorphism verifier (catches 0-DRC single-channel wiring bugs). |
-| `report <path> -o out.html` | Offline Python | Generate standalone zero-CDN interactive HTML report (10 gates + live board-house threshold sliders + SCH diff + diagnostics). |
-| `view3d <path> -o out.html` | Offline Python | Generate standalone zero-CDN 3D floating exploded-stackup & net-highlight HTML viewer for any board size/layer count. |
-| `bundle <path> -o out.html` | Offline Python | Export standalone 2D X-Ray Audit Studio HTML (peer-channel highlight, pin-by-pin review, 2×2 diff, virtual DMM; `--blank` for drag-and-drop). |
-| `native-audit <path> --json` | Optional C++20 | Sub-5 ms continuous clearance + 4-plane morphological pour audit (returns exit `4` if `python native/build.py` has not been run). |
-| `drc <eprj3> --json` | Official CLI | Runs official `lceda-pro --headless` DRC on an isolated temp clone (never mutates user files). |
-| `extract <path> -o out.json` | Offline Python | Dump parsed true geometry, nets, pads (with bottom-layer mirror/rotation calibration), lines, vias, fills. |
-| `plan [--catalog] [--json]` | Offline Python | Curated FC part tier advisor (GOLD / OK / LEGACY / AVOID) + STM32F405 zero-conflict pin planner. |
+| `audit <path> --json` | Core Rules | 10-gate geometry + DFM + 6-hop multi-channel isomorphism (`--allow-diff`, 7 CLI DFM overrides). |
+| `schdiff <eprj3> --json` | Core SCH | Read-only `.esch2` parser + DSU netlist reconciliation vs PCB (missing refs/pins, net mismatches, unsynced nets). |
+| `iso <path> --json` | Core G45 | Standalone G45 6-hop multi-channel isomorphism verifier (catches 0-DRC single-channel wiring bugs). |
+| `layout-check <path> --json` | `courtyard` | Offline 50 ms L1 body (`layer48`) + L2 pure silk-box (`layer3 >= 0.10 mm`) placement gate returning orthogonal `push` escape vectors. |
+| `sim <path> -o lab.html --json` | `physics` *(opt numpy/scipy)* | 4-solver numerical multi-physics lab (2D Laplace copper IR-drop, 2.5D DELPHI thermal, 3D PEEC/2D FDTD EMI, optional LTspice) + zero-CDN HTML lab. |
+| `report <path> -o out.html` | Visual | Generate standalone zero-CDN interactive HTML report (10 gates + live board-house threshold sliders + SCH diff + diagnostics). |
+| `view3d <path> -o out.html` | Visual | Generate standalone zero-CDN 3D floating exploded-stackup & net-highlight HTML viewer for any board size/layer count. |
+| `bundle <path> -o out.html` | Visual | Export standalone 2D X-Ray Audit Studio HTML (peer-channel highlight, pin-by-pin review, 2×2 diff, virtual DMM; `--blank` for drag-and-drop). |
+| `native-audit <path> --json` | `native/` *(opt C++20)* | Sub-5 ms continuous clearance + 4-plane morphological pour audit (auto-detects GND/power planes; exit `4` if not built). |
+| `lint <js_file_or_dir> --json` | `eda_exec` | Offline ~5 ms static validation of `eda.*` JS API calls against real EasyEDA Pro API index (prevents hallucinated methods). |
+| `invoke <script.js> --json` | `eda_exec` | Auto-lints JS first (exit `2` on invalid API), then runs via headless `lceda-pro` (isolated temp clone unless `--writable`; exit `4` if missing). |
+| `lcsc <query> --json` | `eda_exec` | Online LCSC symbol/footprint/pins/3D lookup via official `lceda-pro` CLI (exit `4` if missing). |
+| `pack <eprj3> -o <dir> --json` | `eda_exec` | Export Gerber/BOM/CPL manufacturing pack from isolated clone with ZIP magic-byte & SHA-256 verification. |
+| `drc <eprj3> --json` | `lceda_bridge` | Run official `lceda-pro --headless` native DRC on an isolated temp clone (never mutates user files). |
+| `extract <path> -o out.json` | Core Parser | Dump parsed true geometry, nets, pads (with bottom-layer mirror/rotation calibration), lines, vias, fills. |
+| `plan [--catalog] [--json]` | Plugin Demo | Extensible vertical part-tier advisor + zero-conflict MCU pin planner example. |
 | `studio --root <dir>` | Local Web | Launch live local X-Ray Audit Studio HTTP server. |
 | `doctor` | Diagnostic | Report official `lceda-pro` CLI availability AND optional C++20 native engine build status. |
 

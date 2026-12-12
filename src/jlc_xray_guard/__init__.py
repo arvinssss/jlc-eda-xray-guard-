@@ -12,7 +12,7 @@ from .rules_gate import check_manufacturing_geometry, check_trace_geometry, run_
 from .sch_diff import diff_sch_vs_pcb
 from .view3d_builder import build_view3d_html, extract_3d_scene
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = [
     "__version__",
     "PART_CATALOG",

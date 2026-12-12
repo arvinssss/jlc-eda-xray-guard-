@@ -33,19 +33,34 @@ Never declare a PCB layout or revision clean without verifiable command output.
    ```
    - Parses `.esch2` directly and checks every `(ref, pin)` net against PCB pads without opening the GUI.
 
-3. **Optional Sub-5 ms C++20 Continuous Clearance & Pour Audit**
+3. **Offline L1/L2 Forward Placement Courtyard Gate (`~50 ms`, Returns Orthogonal `push` Vectors)**
+   ```bash
+   jlc-xray-guard layout-check <project_path> --json
+   ```
+   - Checks `layer48` body collisions + `layer3` pure silk-box clearance (`>= 0.10 mm`) + pad-under-body; use returned `push` vectors to resolve placement overlaps deterministically before routing.
+
+4. **Optional Multi-Physics Numerical Simulation Lab (`Thermal / Laplace IR-Drop / EMI FDTD / SPICE`)**
+   ```bash
+   jlc-xray-guard sim <project_path> -o out/sim_lab.html --json
+   ```
+
+5. **Optional Sub-5 ms C++20 Continuous Clearance & Pour Audit**
    ```bash
    jlc-xray-guard native-audit <project_path> --json
    ```
    - Returns exit `4` if not yet compiled; compile cross-platform (Windows/Linux/macOS) with `python native/build.py` (never required for pure-Python steps).
 
-4. **Isolated Official EasyEDA Pro Native DRC Sign-Off**
+6. **Controlled EasyEDA Pro Execution, LCSC Lookup & Manufacturing Pack (`eda_exec`)**
    ```bash
-   jlc-xray-guard drc <project_path> --json
+   jlc-xray-guard lint <script.js> --json                    # ~5 ms offline eda.* API check (anti-hallucination)
+   jlc-xray-guard invoke <script.js> --project <eprj3> --json # auto-lints first, isolated temp clone by default
+   jlc-xray-guard lcsc C82351 --json                         # online LCSC part/footprint/pins query
+   jlc-xray-guard pack <project_dir> -o out/fab --json       # Gerber/BOM/CPL export + SHA-256 check
+   jlc-xray-guard drc <project_dir> --json                   # isolated official headless DRC
    ```
-   - Clones project into temp storage before launching headless `lceda-pro`. Strictly interpret `0 = PASS`, `2 = FAIL`, `4 = UNKNOWN`.
+   - Strictly interpret `0 = PASS`, `2 = FAIL`, `4 = UNKNOWN`.
 
-5. **Human Visual Handoff (Zero-CDN Single-File HTML Exports)**
+7. **Human Visual Handoff (Zero-CDN Single-File HTML Exports)**
    ```bash
    jlc-xray-guard report <project_path> -o out/report.html   # 10-gate + live threshold sliders + SCH diff
    jlc-xray-guard view3d <project_path> -o out/board3d.html  # Universal 3D exploded stackup + net pulse

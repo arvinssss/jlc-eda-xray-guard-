@@ -610,6 +610,116 @@ class TestJlcXrayGuard(unittest.TestCase):
         esc_board = extract_from_path(EXAMPLES / "esc_4in1_6layer_65x65")
         self.assertEqual(auto_detect_plane_nets(esc_board), ("GND", "VBAT_BUS"))
 
+    def test_decoupled_courtyard_layout_check_cli_and_push_vectors(self) -> None:
+        from jlc_xray_guard.courtyard import BBox, ComponentBox, audit_courtyard
+
+        # Real board CLI test
+        p = _run_cli("layout-check", str(EXAMPLES / "buck_40v3a_module"), "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        data = json.loads(p.stdout)
+        self.assertTrue(data["pass"])
+        self.assertEqual(data["data"]["componentCount"], 16)
+        self.assertEqual(len(data["data"]["silkBoxViolations"]), 0)
+
+        # Synthetic overlapping silk-boxes must return orthogonal push vector
+        c1 = ComponentBox(ref="R1", layer=1, bbox=BBox(0, 0, 2, 1), frame=BBox(0, 0, 2, 1), silk_frame=BBox(0, 0, 2, 1))
+        c2 = ComponentBox(ref="R2", layer=1, bbox=BBox(0, 0.9, 2, 1.9), frame=BBox(0, 0.9, 2, 1.9), silk_frame=BBox(0, 0.9, 2, 1.9))
+        v = audit_courtyard([c1, c2], body=True, silk_box=True, min_silk_box_mm=0.10)
+        self.assertEqual(v.status, "FAIL")
+        viols = v.data["silkBoxViolations"]
+        self.assertEqual(len(viols), 1)
+        self.assertIn("push", viols[0])
+        self.assertGreater(viols[0]["push"]["distMm"], 0.15)
+
+    def test_decoupled_eda_exec_lint_catches_hallucinated_api(self) -> None:
+        # Bundled reusable JS scripts must pass cleanly
+        scripts_dir = REPO_ROOT / "src" / "jlc_xray_guard" / "eda_exec" / "scripts"
+        p_ok = _run_cli("lint", str(scripts_dir), "--json")
+        self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+        ok_data = json.loads(p_ok.stdout)
+        self.assertTrue(ok_data["pass"])
+        self.assertGreaterEqual(ok_data["files_checked"], 2)
+
+        # Hallucinated eda.* method must be caught in milliseconds with exit 2
+        with tempfile.TemporaryDirectory(prefix="jlc_lint_") as td:
+            bad_js = Path(td) / "bad.js"
+            bad_js.write_text("await eda.pcb_PrimitiveVia.totallyHallucinatedMethod();\n", encoding="utf-8")
+            p_bad = _run_cli("lint", str(bad_js), "--json")
+            self.assertEqual(p_bad.returncode, 2)
+            bad_data = json.loads(p_bad.stdout)
+            self.assertFalse(bad_data["pass"])
+            self.assertEqual(bad_data["issues"][0]["code"], "UNKNOWN_METHOD")
+
+    def test_decoupled_eda_exec_invoke_guardrails(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="jlc_inv_") as td:
+            # 1. Invalid JS blocked by lint BEFORE checking EasyEDA binary (exit 2)
+            bad_js = Path(td) / "bad.js"
+            bad_js.write_text("await eda.pcb_PrimitiveVia.fakeApiCall();\n", encoding="utf-8")
+            p_bad = _run_cli("invoke", str(bad_js), "--lceda-bin", str(REPO_ROOT / "no_such_bin"), "--json")
+            self.assertEqual(p_bad.returncode, 2)
+            self.assertEqual(json.loads(p_bad.stdout)["status"], "LINT_FAILED")
+
+            # 2. Valid JS with missing lceda-pro binary returns strict exit 4 UNKNOWN
+            good_js = Path(td) / "good.js"
+            good_js.write_text("return { ok: true };\n", encoding="utf-8")
+            p_unk = _run_cli("invoke", str(good_js), "--lceda-bin", str(REPO_ROOT / "no_such_bin"), "--json")
+            self.assertEqual(p_unk.returncode, 4)
+            self.assertEqual(json.loads(p_unk.stdout)["status"], "UNKNOWN")
+
+    def test_decoupled_physics_bottom_mirror_and_zero_cdn_sim(self) -> None:
+        from jlc_xray_guard.physics import epcb_reader
+
+        # Verify physics epcb_reader bottom-layer mirror transform matches epcb_parser (< 0.005 mm)
+        ref_board = extract_from_path(EXAMPLES / "esc_4in1_6layer_65x65")
+        ref_swd = {
+            (p["ref"], str(p["num"])): (float(p["x"]), float(p["y"]))
+            for p in ref_board["pads"]
+            if str(p.get("ref", "")).startswith("J_SWD")
+        }
+        frames = epcb_reader.extract_body_frames(EXAMPLES / "esc_4in1_6layer_65x65")
+        checked = 0
+        for comp in frames["components"]:
+            if not str(comp["designator"]).startswith("J_SWD"):
+                continue
+            for pad in comp["pads"]:
+                key = (comp["designator"], str(pad["number"]))
+                if key in ref_swd:
+                    rx, ry = ref_swd[key]
+                    px, py = pad["center_mm"]
+                    self.assertAlmostEqual(px, rx, delta=0.005)
+                    self.assertAlmostEqual(py, ry, delta=0.005)
+                    checked += 1
+        self.assertEqual(checked, 16)
+
+        # CLI sim generates zero-CDN HTML on buck_40v3a_module
+        with tempfile.TemporaryDirectory(prefix="jlc_sim_") as td:
+            out_html = Path(td) / "sim.html"
+            p = _run_cli(
+                "sim", str(EXAMPLES / "buck_40v3a_module"),
+                "--solvers", "thermal,laplace", "-o", str(out_html), "--json",
+            )
+            self.assertIn(p.returncode, (0, 4), p.stderr)
+            if p.returncode == 0:
+                html = out_html.read_text(encoding="utf-8")
+                self.assertNotIn("https://", html)
+                self.assertNotIn("http://", html)
+
+    def test_module_decoupling_boundaries(self) -> None:
+        # Ensure newly ported pillars do not couple into core rules_gate / isomorphism / sch_diff
+        forbidden_imports = ("rules_gate", "isomorphism", "sch_diff", "fc_planner")
+        targets = [
+            REPO_ROOT / "src" / "jlc_xray_guard" / "courtyard.py",
+            REPO_ROOT / "src" / "jlc_xray_guard" / "eda_exec" / "__init__.py",
+            REPO_ROOT / "src" / "jlc_xray_guard" / "eda_exec" / "api_index.py",
+            *(REPO_ROOT / "src" / "jlc_xray_guard" / "physics").glob("*.py"),
+        ]
+        for path in targets:
+            txt = path.read_text(encoding="utf-8")
+            for bad in forbidden_imports:
+                self.assertNotIn(f"import {bad}", txt, f"Coupling leak in {path.name}")
+                self.assertNotIn(f"from .{bad}", txt, f"Coupling leak in {path.name}")
+                self.assertNotIn(f"from ..{bad}", txt, f"Coupling leak in {path.name}")
+
 
 if __name__ == "__main__":
     unittest.main()
