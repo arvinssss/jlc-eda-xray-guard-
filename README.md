@@ -1,82 +1,110 @@
 # JLC EDA X-Ray Guard (`jlc-eda-xray-guard`)
 
-> 面向 **嘉立创 EDA 专业版（EasyEDA Pro `v4.1.70+` / 实测 `v4.1.128`）** 的纯 Python 极速 PCB 物理与拓扑审板引擎、6-Hop 多路复用子图同构校验器与交互式 X-Ray 审板透视台。
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.10%2B%20%7C%20Zero%20Deps-38BDF8?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+ Zero Deps" />
+  <img src="https://img.shields.io/badge/EasyEDA%20Pro-v4.1.70%2B%20(v4.1.128%20Verified)-10B981?style=for-the-badge" alt="EasyEDA Pro v4.1.128" />
+  <img src="https://img.shields.io/badge/Offline%20Gates-10%20Hard%20Rules-A78BFA?style=for-the-badge" alt="10 Hard Rules" />
+  <img src="https://img.shields.io/badge/6L%20255--Part%20Audit-~0.3s-F59E0B?style=for-the-badge" alt="0.3s Audit" />
+  <img src="https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge" alt="MIT License" />
+</p>
+
+> 面向 **嘉立创 EDA 专业版（EasyEDA Pro `v4.1.70+` / 实测 `v4.1.128`）** 的纯 Python 极速 PCB 物理与拓扑审板引擎、**6-Hop 同类链路同构门禁**与**交互式 X-Ray 链路高亮审板透视台**。
 >
-> **纯 Python 零依赖**（标准库 + 原生 HTML5 Canvas，零插件/零 MCP 样板，说改就改）｜**毫秒级直读**（6 层 255 件高密板全套校验实测 **`233 ms`**）｜**只读隔离执行**（永不污染原工程）
+> **纯 Python 零第三方依赖**（标准库 + 原生 HTML5 Canvas，零插件/零 MCP 样板，说改就改）｜**毫秒级直读**（6 层 255 件高密板全套 10 关校验实测 **`~0.3 s`**）｜**只读隔离执行**（永不污染原工程）
 >
 > 参赛话题：`#嘉立创EDA AI生态热身赛`
 
----
-
-## 1. 解决什么工程痛点
-
-在多通道功率板（四合一电调、多相 VRM）、高密多层板及 AI 辅助改板流程中，仅依赖基础 EDA DRC 存在四类典型盲区：
-
-1. **「0-DRC 却上电烧板」的跨通道拓扑错位**：四路复用电路中，某一路删错阻容、反接二极管或错连栅极网络，在网络表与间距上可能全部 0-DRC，传统人工比对极易漏检。
-2. **几何制造隐患定位困难**：悬空 90° 直角折弯、锐角蚀刻陷阱（Acid Trap）分散在多层铜皮下，缺少面向 CI 与 AI 的机器可读精确坐标诊断单。
-3. **打板前冷态审板缺少电路级交互视角**：仅看 2D 叠层难以直观核对复杂跨阻容信号链、冷态万用表通断/二极管压降预期与多路 2×2 同比例尺布局差异。
-4. **AI Agent 改板稳定性过度依赖旗舰大模型**：若缺少下层确定性物理护栏与精确错误坐标反馈，普通模型在闭环改板中极易引入隐性回归。
-
-**`jlc-eda-xray-guard`** 坚持 **纯 Python 直读文件 + CLI / SDK 优先** 的极简工程路线：**不套重型插件、不写死板 MCP 协议样板、不拉长学习与二次开发门槛**。纯 Python 源码清晰扁平、随时可改，毫秒级直读 `.eprj3` / `.epcb2` 真实底层图元，在 **0.01–0.25 秒**内输出精确到毫米坐标与引脚的诊断结果；既可直接 `import jlc_xray_guard` 嵌入任意脚本/C++ 加速模块，也可被任意 AI Agent 通过一行命令行零配置调用。
-
-### 1.1 实测性能基线（单核纯 Python 3，零第三方依赖）
-
-| 公开测试工程 | 规模（器件 / 焊盘 / 走线 / 过孔） | 全套 `audit` 实测耗时（解析 + 几何 + 6-Hop 同构） | 工程优势 |
-| :--- | :--- | :---: | :--- |
-| `examples/buck_40v3a_module` | 16 / 40 / 0 / 0（单面布局） | **`14.6 ms`** | 零弹窗、零协议握手 |
-| `examples/esc_single_40x40` | 55 / 203 / 1,583 / 405（4 层） | **`62.4 ms`** | 毫秒级检出历史 90° 与锐角 |
-| `examples/esc_4in1_6layer_65x65` | 255 / 860 / 2,348 / 1,026（6 层 3.1 MB） | **`233.1 ms`**（其中几何 `10.6 ms` + 412 脚同构 `15.9 ms`） | 比拉起客户端/插件桥接快 1–2 个数量级，且 0 上下文 Token 浪费 |
+<p align="center">
+  <img src="./docs/assets/hero_xray_chain_highlight.png" alt="JLC EDA X-Ray Guard — 6层255器件实板透视、同类链路4通道高亮与故障红框精确拦截" width="100%" />
+</p>
 
 ---
 
-## 2. 系统架构
+## 1. 三大核心审板能力：同类链路 · 过关门禁 · 链路高亮
+
+在多通道功率板（四合一电调、多相 VRM）、高密多层板及 AI 辅助改板流程中，仅靠传统 EDA 基础 DRC 极易放过**「0-DRC 却上电炸管」**的隐蔽缺陷。`jlc-eda-xray-guard` 将 **离线确定性硬门禁** 与 **浏览器 X-Ray 交互透视** 融为一体：
+
+| 审查维度 | 传统 EDA 原生 DRC | 人工 2D 逐层核查 | **JLC EDA X-Ray Guard** |
+| :--- | :---: | :---: | :--- |
+| **同类链路 6-Hop 同构比对（G45）** | ❌ 不支持（单路错连依然 0-DRC） | ⚠️ 极易漏看阻容值/极性/换层 | ✅ **16 ms 穿透 6 跳无源件，GED=1 秒级定位** |
+| **全流程硬门禁过关体系（10 关）** | ⚠️ 偏重间距/飞线，缺走线美学与 R1/G43 | ❌ 无法量化复现 | ✅ **10 条离线硬规则 + CLI 工艺阈值覆盖 + 统一退出码** |
+| **交互式链路高亮 & 逐脚过关打卡** | ❌ 无跨阻容信号链追踪 | ❌ 逐脚翻找效率低 | ✅ **跨层点亮 4 路同类链条 + 逐脚过关打卡 + 水流脉冲** |
+| **2×2 同比例尺复用找茬** | ❌ 无分屏锁视角对比 | ❌ 来回拖拽极易看花眼 | ✅ **四通道同步缩放锁视角，极性/丝印错位一眼可见** |
+| **冷态虚拟数字万用表（DMM）** | ❌ 无电路级节点求解 | ⚠️ 须打板贴片后实测 | ✅ **打板前离线节点矩阵求解通断/阻值/二极管压降** |
+| **执行速度与 AI Agent 闭环成本** | 🐢 启动/重载需 `3–10 s` | 🐢 小时级 | ⚡ **`11–317 ms` 纯 Python 离线直读，0 Token 浪费** |
+
+---
+
+## 2. 同类链路穿透与 5 大 X-Ray 交互审板模式
+
+<p align="center">
+  <img src="./docs/assets/chain_isomorphism_flow.png" alt="6-Hop 同类链路穿透比对与交互式 X-Ray 审板台五大核心能力" width="100%" />
+</p>
+
+- **同类链路高亮（Peer-Channel Chain Highlight）**：自动聚类复用器件簇（如 `U_M1..4`、`U_DRV1..4`、`Q_1UH..4UH`、`R_GH*U`、`D_BS*`、`J_SWD1..4`），点击任意引脚即同步高亮四路同类链路，沿阻容/二极管/MOS 递归穿透至多 6 跳，以多重集图编辑距离（GED）精准抓出单路错连、错值或极性反接。
+- **逐脚过关打卡（Interactive Pin-by-Pin Review）**：在 `studio` 或导出的单文件离线 `.audit.html` 中，按芯片逐引脚审核标记「过关 / 存疑 / 缺陷」，配合 2×2 四分屏复用找茬、水流脉冲动画与虚拟万用表，完成发厂前零死角冷态终审。
+
+---
+
+## 3. 10 关离线硬门禁过关全景看板 & 实测性能
+
+<p align="center">
+  <img src="./docs/assets/audit_gate_dashboard.png" alt="10 关离线硬门禁过关全景矩阵与单核纯 Python 毫秒级耗时拆解" width="100%" />
+</p>
+
+### 3.1 10 道离线硬门禁规则清单（默认 JLC 6 层 1 oz 基线，CLI 可按板厂覆盖）
+
+| # | 规则 ID | 分类 | 级别 | 判据与默认阈值 | CLI 覆盖参数 |
+| :-: | :--- | :---: | :---: | :--- | :--- |
+| 1 | `GEOM-ORTHO-90` | 几何 | `ERROR` | 游离双段 90° 拐角（含 H+V 与 45+45 尖峰，自动豁免焊盘/过孔/铜条锚点与合法八方向 Y/T 分叉） | — |
+| 2 | `GEOM-ACUTE-TRAP` | 几何 | `WARN` | `< 78°` 锐角铜皮交汇（酸蚀陷阱风险） | — |
+| 3 | `GEOM-NON-OCTILINEAR` | 几何 | `ERROR` | 非 `0° / 45° / 90°` 走线（内置 `5 µm` 浮点轴向吸附，消除假阳性） | `--snap-eps` |
+| 4 | `GEOM-NARROW-TRACE` | DFM | `W / E` | 线宽 `< 0.127 mm`（`WARN`）/ `< 0.090 mm`（`ERROR`） | `--min-trace-warn` / `--min-trace-error` |
+| 5 | `TOPO-SAME-NET-OVERLAP` | 拓扑 | `WARN` | 同层同网共线重复叠线 `> 0.020 mm` | `--same-net-overlap` |
+| 6 | `TOPO-DANGLING-STUB` | 拓扑 | `WARN` | G43 悬空死端线头（严格校验同网焊盘/过孔/铜皮与线段 T 接入射） | — |
+| 7 | `GEOM-VIA-ANNULAR-WALL` | DFM | `ERROR` | 过孔单边环宽 `< 0.075 mm` 或邻孔钻孔壁距 `< 0.300 mm` | `--via-annular` / `--via-wall` |
+| 8 | `GEOM-EDGE-CLEARANCE` | DFM | `ERROR` | 走线 / 过孔 / 旋转焊盘到板框净距 `< 0.300 mm`（2 mm 分桶 + 四端点精确距离） | `--edge-clearance` |
+| 9 | `GEOM-VIA-IN-PAD` | DFM | `ERROR` | R1 盘中孔禁令：短边 `≤ 0.60 mm` 且面积 `< 1.80 mm²` 焊盘禁打裸过孔（防吸锡虚焊） | — |
+| 10 | `ISO-6HOP` | 拓扑 | `ERROR` | G45 6-Hop 多路复用全链路中间器件同构证明（`FATAL GED > 0` 立即阻断） | `--allow-diff` / `--depth` |
+
+---
+
+## 4. 系统架构（读 / 写双轨解耦）
 
 ```mermaid
 flowchart LR
-    A[EasyEDA Pro 工程<br/>.eprj3 / .epcb2 / .epro2] --> B[epcb_parser<br/>V3日志重放与真几何提取]
-    B --> C[rules_gate<br/>90°/锐角 + 7条DFM + 诊断JSON]
-    B --> D[isomorphism<br/>6-Hop多路子图同构GED]
-    B --> E[studio_server / bundler<br/>2D X-Ray · 虚拟万用表 · 2x2找茬]
-    A --> F[lceda_bridge<br/>临时副本隔离 + 官方 lceda-pro --headless DRC]
+    A[EasyEDA Pro 工程<br/>.eprj3 / .epcb2 / .epro2] --> B[epcb_parser<br/>V3日志重放 · 底层镜像校准 · 真几何]
+    B --> C[rules_gate<br/>10条离线DFM/几何硬门禁 + 阈值覆盖]
+    B --> D[isomorphism<br/>G45 6-Hop 同类链路同构 GED]
+    B --> E[studio_server / bundler<br/>同类链路高亮 · 过关打卡 · 2x2找茬 · 虚拟DMM]
+    A --> F[lceda_bridge<br/>%TEMP% 隔离副本 + 官方 lceda-pro --headless DRC]
+    P[fc_catalog / fc_planner<br/>红黑榜选料 + 43脚0冲突引脚规划] --> G
     C --> G[Unified CLI & Python SDK<br/>jlc-xray-guard]
     D --> G
     F --> G
-    E --> H[桌面 / 平板浏览器<br/>实时审板或离线单文件HTML]
-    G --> I[工程师脚本 / CI 门禁 / 任意 AI Agent<br/>零配置直接终端调用]
+    E --> H[桌面 / 平板浏览器<br/>实时审板或离线单文件 HTML]
+    G --> I[工程师脚本 / CI 门禁 / 任意 AI Agent<br/>零配置毫秒级终端调用]
 ```
 
-详细架构与算法设计见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
+详细架构、算法复杂度与数据结构见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
 
 ---
 
-## 3. 核心能力一览
+## 5. 环境要求与 60 秒快速上手
 
-| 模块 | 核心功能 | 输出 / 契约 |
-| :--- | :--- | :--- |
-| **V3 格式解析 (`epcb_parser`)** | 无损重放 `.epcb2` / `.epro2` / `.eprj3` 日志文档（含墓碑删除与 `10-mil` 铺铜解码），提取 4 类内嵌文档（SYMBOL / DEVICE / FOOTPRINT / PCB）真几何与电气属性 | 标准化 `BoardData` JSON |
-| **6-Hop 全链路同构门禁 (`iso`)** | 自动识别多路复用器件簇（如 `U_M1..4`、`U_DRV1..4`、`Q_1UH..4UH`），沿每个引脚跨无源件递归遍历至 6 跳，以多重集图编辑距离（GED）抓出任何单路阻容值、极性或连线偏差 | 退出码 `0 PASS / 2 FAIL` + 引脚级 Diff |
-| **确定性几何审计 (`audit`)** | 10 条离线规则：几何 `GEOM-ORTHO-90` / `GEOM-ACUTE-TRAP` / `GEOM-NON-OCTILINEAR` / `GEOM-NARROW-TRACE` / `GEOM-VIA-ANNULAR-WALL` / `GEOM-EDGE-CLEARANCE` / `GEOM-VIA-IN-PAD`（R1 盘中孔禁令），拓扑 `TOPO-SAME-NET-OVERLAP` / `TOPO-DANGLING-STUB`（G43 悬空线头）与 `ISO-6HOP`；阈值按 JLC 6 层 1 oz 基线内置为模块常量，可用 CLI 按板厂工艺覆盖；合并输出 `schema_version: 1.0` 机器可读诊断单 | 人类可读摘要或 `--json` 精确坐标诊断 |
-| **官方无头原生 DRC 桥接 (`drc`)** | 封装嘉立创官方 `lceda-pro`（`v4.1.70+`）无头会话，**强制复制工程至 `%TEMP%` 隔离运行**，绝不修改用户原工程；杜绝“未检测到客户端却误报通过” | 退出码 `0 PASS / 2 FAIL / 4 UNKNOWN` |
-| **PCB X-Ray 审板透视台 (`studio` / `bundle`)** | 零依赖 Web 审板台，支持 5 大审板模式（按芯片逐脚 / 2×2 同比例尺复用找茬 / 测试向量 / 网络 / BOM）、单步水流透视、节点矩阵虚拟数字万用表、局域网扫码协同及离线单文件 HTML 导出 | 浏览器实时交互或离线 `.audit.html` |
-| **Python SDK（直接导入）** | `from jlc_xray_guard import extract_from_path, run_board_audit, verify_isomorphism`；无死板插件框架束缚，加规则、接 C++ 扩展、改输出格式随改随跑 | 纯 Python 字典 / JSON |
-
----
-
-## 4. 环境要求与 60 秒快速上手
-
-### 4.1 环境要求
+### 5.1 环境要求
 - **Python 3.10 及以上**（无需安装任何第三方 pip 依赖）
-- **可选（仅 `drc` 命令需要）**：[嘉立创 EDA 专业版桌面客户端](https://lceda.cn/page/download) `v4.1.70` 及以上（本仓库已在 `v4.1.128` 实测验证；离线解析、`audit`、`iso`、`studio`、`bundle` 均无需安装客户端即可独立运行）
+- **可选（仅 `drc` 命令需要）**：[嘉立创 EDA 专业版桌面客户端](https://lceda.cn/page/download) `v4.1.70` 及以上（本仓库已在 `v4.1.128` 实测验证；离线解析、`audit`、`iso`、`plan`、`studio`、`bundle` 均无需安装客户端即可独立运行）
 
-### 4.2 安装方式
+### 5.2 安装方式
 
 ```bash
-git clone <your-repo-url>
-cd jlc-eda-xray-guard
+git clone https://github.com/arvinssss/jlc-eda-xray-guard-.git
+cd jlc-eda-xray-guard-
 pip install -e .
 ```
 
-如希望免安装直接运行（Windows PowerShell 示例）：
+免安装直接运行（Windows PowerShell）：
 
 ```powershell
 $env:PYTHONPATH = "$PWD\src"
@@ -91,91 +119,89 @@ PYTHONPATH=src python3 -m jlc_xray_guard --help
 
 ---
 
-## 5. 命令行参考（CLI Reference）
+## 6. 命令行参考（CLI Reference）
 
-统一退出码契约（适用于 CI/CD 流水线与 AI Agent 自动化判断）：
+统一退出码契约（面向 CI/CD 与 AI Agent 自动化闭环）：
 - **`0` (`PASS`)**：命令成功执行且无 `ERROR` 级违规；
-- **`2` (`FAIL`)**：检出几何、同构或原生 DRC 违规；
+- **`2` (`FAIL`)**：检出几何、DFM、同类链路同构、引脚冲突或原生 DRC 违规；
 - **`4` (`UNKNOWN`)**：官方 `lceda-pro` 客户端缺失、桥接异常或检查超时（绝不伪装通过）。
 
 | 命令 | 用途 | 示例 |
 | :--- | :--- | :--- |
-| `jlc-xray-guard audit <path>` | 运行离线几何 + DFM + 6-Hop 同构综合审计 | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --allow-diff U_M*.9 --json` |
-| `jlc-xray-guard audit <path> --via-annular ...` | 按板厂工艺覆盖 DFM 阈值（`--min-trace-warn` / `--min-trace-error` / `--via-annular` / `--via-wall` / `--edge-clearance` / `--same-net-overlap` / `--snap-eps`，单位 mm） | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --via-annular 0.09 --edge-clearance 0.25` |
-| `jlc-xray-guard iso <path>` | 单独运行 6-Hop 多路复用同构门禁 | `jlc-xray-guard iso examples/fault_injection_demo --allow-diff U_M*.9` |
-| `jlc-xray-guard drc <eprj3>` | 在临时副本上运行官方 `lceda-pro --headless` 原生 DRC | `jlc-xray-guard drc examples/buck_40v3a_module --json` |
-| `jlc-xray-guard extract <path>` | 提取工程拓扑与几何摘要或完整 JSON | `jlc-xray-guard extract examples/buck_40v3a_module -o out/board.json` |
-| `jlc-xray-guard studio` | 启动交互式 PCB X-Ray 审板 Web 服务 | `jlc-xray-guard studio --root examples --port 8765` |
-| `jlc-xray-guard bundle <path> -o <html >` | 导出零依赖单文件离线交互审板 HTML | `jlc-xray-guard bundle examples/esc_4in1_6layer_65x65 -o out/esc.audit.html` |
+| `jlc-xray-guard audit <path>` | 运行 10 关离线几何 + DFM + 6-Hop 同构综合审计 | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --allow-diff U_M*.9 --json` |
+| `jlc-xray-guard audit <path> --via-annular ...` | 按板厂工艺实时覆盖 7 项 DFM 阈值（单位 mm） | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --via-annular 0.09 --edge-clearance 0.25` |
+| `jlc-xray-guard iso <path>` | 单独运行 G45 6-Hop 同类链路同构门禁 | `jlc-xray-guard iso examples/fault_injection_demo --allow-diff U_M*.9` |
+| `jlc-xray-guard drc <eprj3>` | 在 `%TEMP%` 隔离副本上运行官方 `lceda-pro --headless` 原生 DRC | `jlc-xray-guard drc examples/buck_40v3a_module --json` |
+| `jlc-xray-guard studio` | 启动交互式 X-Ray 审板台（同类链路高亮 / 逐脚过关 / 虚拟万用表） | `jlc-xray-guard studio --root examples --port 8765` |
+| `jlc-xray-guard bundle <path> -o <html >` | 导出零依赖单文件离线交互审板 HTML（双击即用） | `jlc-xray-guard bundle examples/esc_4in1_6layer_65x65 -o out/esc.audit.html` |
+| `jlc-xray-guard plan` | 飞控红黑榜选料顾问与 STM32F405 43 脚零冲突架构规划 | `jlc-xray-guard plan --catalog` / `jlc-xray-guard plan --json` |
+| `jlc-xray-guard extract <path>` | 提取工程拓扑、底层焊盘精准坐标与几何 JSON | `jlc-xray-guard extract examples/buck_40v3a_module -o out/board.json` |
 | `jlc-xray-guard doctor` | 诊断官方 `lceda-pro` 客户端版本与桥接状态 | `jlc-xray-guard doctor` |
 
-完整操作指南、虚拟万用表使用方法及排障手册请查阅 [docs/USAGE.md](./docs/USAGE.md)。
+完整操作指南、交互式审板台与虚拟万用表手册请查阅 [docs/USAGE.md](./docs/USAGE.md)。
 
 ---
 
-## 6. 可运行测试案例（4 组公开脱敏工程 · 含正常与异常场景）
+## 7. 可运行测试案例（4 组公开脱敏真实 `.eprj3` 工程）
 
-仓库 `examples/` 目录内置 4 套已完成个人标识脱敏的真实 `.eprj3` 工程，所有命令均可在克隆仓库后直接复现：
+仓库 `examples/` 目录内置 4 套零隐私脱敏的真实工程，克隆后即可直接复现：
 
-### 案例 1：轻量化同步降压模块（正常入门基线）
+### 案例 1：轻量化同步降压模块（正常基线）
 ```bash
 jlc-xray-guard audit examples/buck_40v3a_module
 ```
-**预期结果（退出码 `0`）**：
+**实测输出（退出码 `0`，耗时 `~12 ms`）**：
 ```text
 JLC X-Ray Guard Audit | Board: buck_40v3a_module (27.0x18.4 mm, 1 layers)
   Components: 16 | Pads: 40 | Nets: 8 | Lines: 0 | Vias: 0
   Errors: 0 (90-deg=0, iso-fatal=0) | Warnings: 0 | Iso groups: 0 (0/0 pins identical, 0 waived)
+  DFM: non-octilinear=0 narrow-trace=0 same-net-overlap=0 dangling=0 via-annular-wall=0 edge=0 via-in-pad=0
 AUDIT_PASS = True
 ```
 
-### 案例 2：6 层四合一电调（高密量产正例 · 412 脚 6-Hop 同构全通过）
+### 案例 2：6 层四合一电调（量产黄金正例 · 10 关全过 + 412 脚同构）
 ```bash
 jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --allow-diff U_M*.9
 ```
-**预期结果（退出码 `0`）**：
+**实测输出（退出码 `0`，耗时 `~300 ms`）**：
 ```text
 JLC X-Ray Guard Audit | Board: esc_4in1_6layer_65x65 (65.0x65.0 mm, 6 layers)
   Components: 255 | Pads: 860 | Nets: 161 | Lines: 2348 | Vias: 1026
   Errors: 0 (90-deg=0, iso-fatal=0) | Warnings: 0 | Iso groups: 14 (411/412 pins identical, 1 waived)
+  DFM: non-octilinear=0 narrow-trace=0 same-net-overlap=0 dangling=0 via-annular-wall=0 edge=0 via-in-pad=0
 AUDIT_PASS = True
 ```
-> 说明：`--allow-diff U_M*.9` 显式豁免单板共享温度传感器引脚（仅 CH1 接入板载 NTC，属于有意识设计差异）。
+> `--allow-diff U_M*.9` 显式豁免单板共享 NTC 测温引脚（仅 CH1 接入，属有意识设计差异）。
 
-### 案例 3：异常故障注入板（负例精准拦截 · 90° 折弯 + CH2 栅极错连）
-可通过 `python tools/generate_faulty_fixture.py` 随时重新生成该故障板，运行审计：
+### 案例 3：异常故障注入板（精准拦截 CH2 栅极错连 + 90° 拐角）
 ```bash
 jlc-xray-guard audit examples/fault_injection_demo --allow-diff U_M*.9
 ```
-**预期结果（退出码 `2`）**：
+**实测输出（退出码 `2`）**：
 ```text
 JLC X-Ray Guard Audit | Board: fault_injection_demo (65.0x65.0 mm, 6 layers)
-  Components: 255 | Pads: 860 | Nets: 161 | Lines: 2350 | Vias: 1026
-  Errors: 27 (90-deg=1, iso-fatal=26) | Warnings: 0 | Iso groups: 14 (385/412 pins identical, 1 waived)
+  Errors: 27 (90-deg=1, iso-fatal=26) | Warnings: 3 | Iso groups: 14 (385/412 pins identical, 1 waived)
   [ERROR] GEOM-ORTHO-90 @ [25.4, 63.5] | Free-standing 90.0° orthogonal trace bend on L1_Top (net M2_GH_U).
   [ERROR] ISO-6HOP @ [62.9444, 72.815] | Multi-channel isomorphism mismatch on Q_2UH.4 (G), net=M2_GH_U, GED=1.
-  ...
 AUDIT_PASS = False
 ```
 
-### 案例 4：旧版单路 40×40 电调（真实历史板卡几何瑕疵检出）
+### 案例 4：历史 40×40 单路电调（真实老板卡多类 DFM 召回验证）
 ```bash
 jlc-xray-guard audit examples/esc_single_40x40
 ```
-**预期结果（退出码 `2`）**：在 `L3_Inner2` 地网络精准检出 `2` 处游离 90° 直角折弯与 `6` 处锐角铜皮连接告警，并给出精确毫米坐标。
+**实测输出（退出码 `2`）**：真实检出 `2× GEOM-ORTHO-90`、`6× GEOM-ACUTE-TRAP`、`135× GEOM-NON-OCTILINEAR`、`83× GEOM-NARROW-TRACE (<0.127 mm)`、`4× TOPO-DANGLING-STUB` 与 `18× GEOM-VIA-IN-PAD`（窄 Source 引脚裸打孔吸锡风险）。
 
-### 运行自动化单元测试套件
+### 运行完整自动化测试套件
 ```bash
 python -m unittest discover -s tests -v
 ```
 
 ---
 
-## 7. 直接 Python 二次开发与 AI 提示词（零门槛 · 说改就改）
+## 8. 直接 Python 二次开发与 AI 提示词（零门槛 · 说改就改）
 
-### 7.1 三行 Python 直接调用（无插件/协议束缚）
-想加自己的规则或接入 C++ 算子？直接 `import` 即可，改完代码 0.2 秒实测：
-
+### 8.1 三行 Python 直接调用
 ```python
 from jlc_xray_guard import extract_from_path, run_board_audit
 
@@ -184,34 +210,32 @@ report = run_board_audit("examples/esc_4in1_6layer_65x65", allow_diffs={"U_M*.9"
 print(report["pass"], report["summary"])
 ```
 
-### 7.2 交给 AI Agent 直接跑（直接终端 CLI，零配置、最快最准）
-主流 AI Coding Agent（Claude Code / Antigravity / Codex / Cursor / QwenCode / Trae）均具备终端执行与写脚本能力，直接配合 [skill/SKILL.md](./skill/SKILL.md) 跑本地 CLI（延迟 `~230 ms`，0 配置、0 Schema Token 浪费）：
+### 8.2 交给任意 AI Agent 直接跑（零配置终端 CLI）
+主流 AI Coding Agent（Claude Code / Antigravity / Codex / Cursor / DeepSeek / Trae）配合 [skill/SKILL.md](./skill/SKILL.md) 直接调用本地 CLI，无需 MCP 样板：
 
-- **给自己的板子做打板前全面体检**：
-  > `请直接运行终端命令 jlc-xray-guard audit <工程路径> --json 对我的板子做毫秒级只读体检；若本机已装 lceda-pro 再用 jlc-xray-guard drc <工程路径> --json 隔离核验原生 DRC，并导出离线审板报告 out/review.audit.html，最后按 ERROR（含毫米坐标与修改建议）/ WARN / 通过项 汇报。`
-- **极速闭环自动修错**：
-  > `请遵循 skill/SKILL.md：直接跑 jlc-xray-guard audit <工程路径> --json 拿到所有 ERROR 坐标，定点修复后立刻重跑本地 audit（~0.2 秒反馈），直到 0 ERROR 后再跑一次 jlc-xray-guard drc 盖章签字。`
-- **30 秒体验本仓库 4 组正负测试用例（评审专用）**：
-  > `请只读通过命令行运行本仓库 examples/ 下的 4 套测试工程（buck_40v3a_module、esc_4in1_6layer_65x65、fault_injection_demo、esc_single_40x40），汇总实测退出码、耗时与关键诊断，并解释案例 3 中被拦截的隐藏硬件缺陷。`
+- **打板前全量体检 + 离线交互审板报告**：
+  > `请运行 jlc-xray-guard audit <工程路径> --json 对板子做 10 关毫秒级离线体检；若本机已装 lceda-pro 再跑 jlc-xray-guard drc <工程路径> --json 隔离验证原生 DRC，并导出 out/review.audit.html，最后按 ERROR（含毫米坐标与修复建议）/ WARN / 过关项汇报。`
+- **30 秒复现全部 4 组正负测试用例（评委专用）**：
+  > `请只读运行 examples/ 下全部 4 套工程并汇总退出码、耗时与 10 关诊断矩阵，重点解释案例 3 中 R_GH2U.2 误接 GND 如何被 6-Hop 同类链路同构门禁精准拦截。`
 
-完整 6 套场景提示词见 [docs/PROMPTS.md](./docs/PROMPTS.md)，多模型厂商兼容性复现记录模板见 [docs/MODEL_BENCHMARK.md](./docs/MODEL_BENCHMARK.md)。
+完整 6 套场景提示词见 [docs/PROMPTS.md](./docs/PROMPTS.md)，多模型厂商横向复现记录模板见 [docs/MODEL_BENCHMARK.md](./docs/MODEL_BENCHMARK.md)。
 
 ---
 
-## 8. 目标验收对照表
+## 9. 目标验收对照表
 
 | 编号 | 核心验收目标 | 验证命令 | 预期结果 | 状态 |
 | :---: | :--- | :--- | :--- | :---: |
-| T1 | 无损解析 `.eprj3` / `.epcb2` 工程，跨机零硬编码路径 | `jlc-xray-guard extract examples/esc_4in1_6layer_65x65` | 准确输出 255 件 / 860 焊盘 / 161 网 / 6 层元数据，退出码 `0` | ✅ 已实测 |
-| T2 | 正常高密 6 层板几何 + 6-Hop 同构门禁零误报通过 | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --allow-diff U_M*.9` | `Errors: 0 / Warnings: 0 / 411/412 identical`，退出码 `0` | ✅ 已实测 |
-| T3 | 故障注入板准确拦截几何直角与多路同构破坏 | `jlc-xray-guard audit examples/fault_injection_demo --allow-diff U_M*.9` | 精准检出 `GEOM-ORTHO-90 @ [25.4, 63.5]` 与 CH2 `ISO-6HOP`，退出码 `2` | ✅ 已实测 |
-| T4 | 导出零依赖离线单文件交互式 X-Ray 审板 HTML | `jlc-xray-guard bundle examples/buck_40v3a_module -o out/buck.audit.html` | 生成可双击打开的单文件 HTML（含虚拟万用表与链路水流），退出码 `0` | ✅ 已实测 |
-| T5 | 对接官方 `lceda-pro` CLI 探活与临时隔离无头 DRC | `jlc-xray-guard doctor` / `jlc-xray-guard drc <eprj3>` | 准确识别官方客户端版本与状态；缺失客户端时返回 `4 UNKNOWN` | ✅ 已实测 |
-| T6 | 纯 Python SDK 直接导入与全套自动化集成测试 | `python -m unittest discover -s tests -v` | 9 项单元与集成测试全绿（实测 `~1.3s`） | ✅ 已实测 |
+| T1 | 无损解析 `.eprj3` / `.epcb2` 含底层镜像旋转精确校准 | `jlc-xray-guard extract examples/esc_4in1_6layer_65x65` | 255 件 / 860 焊盘 / 161 网 / 6 层，底层 16/16 `J_SWD` 焊盘 `0.000 mm` 吻合 | ✅ 已实测 |
+| T2 | 6 层高密黄金板 10 关离线硬门禁 + 6-Hop 同构零误报通过 | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --allow-diff U_M*.9` | `Errors: 0 / Warnings: 0 / 411/412 identical`，`< 500 ms`，退出码 `0` | ✅ 已实测 |
+| T3 | 故障注入板与旧板卡 10 关规则全召回精准拦截 | `jlc-xray-guard audit examples/fault_injection_demo --allow-diff U_M*.9` | 拦截 `GEOM-ORTHO-90` + `ISO-6HOP`；故障生成器 7/7 新增 DFM 100% 召回 | ✅ 已实测 |
+| T4 | 导出零依赖离线单文件交互式 X-Ray 审板 HTML | `jlc-xray-guard bundle examples/esc_4in1_6layer_65x65 -o out/esc.audit.html` | 双击即用：同类链路高亮 + 逐脚过关打卡 + 2×2 找茬 + 水流脉冲 + 虚拟万用表 | ✅ 已实测 |
+| T5 | 对接官方 `lceda-pro` CLI 探活与 `%TEMP%` 隔离无头原生 DRC | `jlc-xray-guard doctor` / `jlc-xray-guard drc <eprj3>` | 识别官方客户端版本与桥接状态；缺失客户端严格返回 `4 UNKNOWN` | ✅ 已实测 |
+| T6 | 飞控红黑榜选料规划 + 全套自动化单元测试 | `python -m unittest discover -s tests -v` | 27 项单元与集成回归测试全绿（含 CLI 阈值覆盖与性能红线断言） | ✅ 已实测 |
 
 ---
 
-## 9. 开源协议与免责说明
+## 10. 开源协议与免责说明
 
 - 本项目基于 [MIT License](./LICENSE) 开源。
-- 工具提供的离线几何校验、6-Hop 同构检查与虚拟万用表均为辅助工程审计手段；**生产发厂前仍须以嘉立创 EDA 原生 DRC 及打样实测结果为准**。
+- 工具提供的离线几何/DFM 校验、6-Hop 同类链路同构审查与虚拟万用表均为辅助工程审计手段；**生产发厂前仍须以嘉立创 EDA 原生 DRC 及打样实测结果为准**。
