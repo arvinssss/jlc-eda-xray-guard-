@@ -15,7 +15,7 @@ from pathlib import Path
 
 DOC_USER_RE = re.compile(r'"user"\s*:\s*\{[^}]*\}')
 ALLOWED_SUBDIRS = {"pcb", "sch"}
-ALLOWED_EXTS = {".eprj3", ".epcb2", ".esch2", ".efoo2", ".esym2"}
+ALLOWED_EXTS = {".eprj3", ".epcb2", ".esch2", ".efoo2", ".esym2", ".ecfg"}
 
 
 def sanitize_edoc_text(text: str) -> tuple[str, int]:

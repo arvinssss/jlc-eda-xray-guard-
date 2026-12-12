@@ -31,6 +31,7 @@
 | **交互式链路高亮 & 逐脚过关打卡** | ❌ 无跨阻容信号链追踪 | ❌ 逐脚翻找效率低 | ✅ **跨层点亮 4 路同类链条 + 逐脚过关打卡 + 水流脉冲** |
 | **2×2 同比例尺复用找茬** | ❌ 无分屏锁视角对比 | ❌ 来回拖拽极易看花眼 | ✅ **四通道同步缩放锁视角，极性/丝印错位一眼可见** |
 | **冷态虚拟数字万用表（DMM）** | ❌ 无电路级节点求解 | ⚠️ 须打板贴片后实测 | ✅ **打板前离线节点矩阵求解通断/阻值/二极管压降** |
+| **原理图 ↔ PCB 逐脚网表对账（schdiff）** | ❌ 无跨文档对账（改图后漏同步难发现） | ⚠️ 百脚级逐脚人工比对不可行 | ✅ **`.esch2` 只读解析 + 并查集网络传播，841 脚 0 误报，约 `0.5 s`** |
 | **执行速度与 AI Agent 闭环成本** | 🐢 启动/重载需 `3–10 s` | 🐢 小时级 | ⚡ **`11–317 ms` 纯 Python 离线直读，0 Token 浪费** |
 
 ---
@@ -131,6 +132,7 @@ PYTHONPATH=src python3 -m jlc_xray_guard --help
 | `jlc-xray-guard audit <path>` | 运行 10 关离线几何 + DFM + 6-Hop 同构综合审计 | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --allow-diff U_M*.9 --json` |
 | `jlc-xray-guard audit <path> --via-annular ...` | 按板厂工艺实时覆盖 7 项 DFM 阈值（单位 mm） | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --via-annular 0.09 --edge-clearance 0.25` |
 | `jlc-xray-guard iso <path>` | 单独运行 G45 6-Hop 同类链路同构门禁 | `jlc-xray-guard iso examples/fault_injection_demo --allow-diff U_M*.9` |
+| `jlc-xray-guard schdiff <eprj3>` | 原理图 `.esch2` 与 PCB 逐脚网表对账（多件/少件/错网/未同步网，纯离线） | `jlc-xray-guard schdiff examples/esc_4in1_6layer_65x65 --json` |
 | `jlc-xray-guard drc <eprj3>` | 在 `%TEMP%` 隔离副本上运行官方 `lceda-pro --headless` 原生 DRC | `jlc-xray-guard drc examples/buck_40v3a_module --json` |
 | `jlc-xray-guard studio` | 启动交互式 X-Ray 审板台（同类链路高亮 / 逐脚过关 / 虚拟万用表） | `jlc-xray-guard studio --root examples --port 8765` |
 | `jlc-xray-guard bundle <path> -o <html >` | 导出零依赖单文件离线交互审板 HTML（双击即用） | `jlc-xray-guard bundle examples/esc_4in1_6layer_65x65 -o out/esc.audit.html` |
@@ -231,7 +233,8 @@ print(report["pass"], report["summary"])
 | T3 | 故障注入板与旧板卡 10 关规则全召回精准拦截 | `jlc-xray-guard audit examples/fault_injection_demo --allow-diff U_M*.9` | 拦截 `GEOM-ORTHO-90` + `ISO-6HOP`；故障生成器 7/7 新增 DFM 100% 召回 | ✅ 已实测 |
 | T4 | 导出零依赖离线单文件交互式 X-Ray 审板 HTML | `jlc-xray-guard bundle examples/esc_4in1_6layer_65x65 -o out/esc.audit.html` | 双击即用：同类链路高亮 + 逐脚过关打卡 + 2×2 找茬 + 水流脉冲 + 虚拟万用表 | ✅ 已实测 |
 | T5 | 对接官方 `lceda-pro` CLI 探活与 `%TEMP%` 隔离无头原生 DRC | `jlc-xray-guard doctor` / `jlc-xray-guard drc <eprj3>` | 识别官方客户端版本与桥接状态；缺失客户端严格返回 `4 UNKNOWN` | ✅ 已实测 |
-| T6 | 飞控红黑榜选料规划 + 全套自动化单元测试 | `python -m unittest discover -s tests -v` | 27 项单元与集成回归测试全绿（含 CLI 阈值覆盖与性能红线断言） | ✅ 已实测 |
+| T6 | 飞控红黑榜选料规划 + 全套自动化单元测试 | `python -m unittest discover -s tests -v` | 33 项单元与集成回归测试全绿（含 CLI 阈值覆盖、墓碑重放与性能红线断言） | ✅ 已实测 |
+| T7 | 原理图 `.esch2` 只读解析 + SCH vs PCB 逐脚对账 | `jlc-xray-guard schdiff examples/fault_injection_demo --json` | 黄金板 841 脚 0 误报；故障板精确命中 `R_GH2U.2`（`M2_GH_U` vs `GND`），全流程 `< 800 ms` | ✅ 已实测 |
 
 ---
 

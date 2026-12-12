@@ -10,16 +10,19 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 from . import __version__
 from .bundler import build_offline_html
 from .epcb_parser import extract_from_path
+from .esch_parser import extract_project_sch
 from .fc_catalog import PART_CATALOG
 from .fc_planner import plan_flight_controller
 from .isomorphism import verify_isomorphism
 from .lceda_bridge import doctor as bridge_doctor, run_headless_drc
 from .rules_gate import run_board_audit
+from .sch_diff import diff_sch_vs_pcb
 from .studio_server import serve_studio
 
 
@@ -70,6 +73,39 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         if len(res["diagnostics"]) > 25:
             print(f"  ... ({len(res['diagnostics']) - 25} more diagnostics omitted; pass --json for full list)")
         print(f"AUDIT_PASS = {res['pass']}")
+    return 0 if res["pass"] else 2
+
+
+def _cmd_schdiff(args: argparse.Namespace) -> int:
+    t_start = time.perf_counter()
+    sch = extract_project_sch(args.project)
+    pcb = extract_from_path(args.project)
+    res = diff_sch_vs_pcb(sch, pcb)
+    diff_ms = res["summary"].get("elapsed_ms", 0.0)
+    res["summary"]["diff_ms"] = diff_ms
+    res["summary"]["elapsed_ms"] = round((time.perf_counter() - t_start) * 1000.0, 1)
+    res["summary"]["pages"] = len(sch["meta"]["pages"])
+
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        s = res["summary"]
+        print(
+            f"SCH vs PCB Cross-Check | Pages: {s['pages']} | "
+            f"Refs: {s['refs_sch']} (SCH) / {s['refs_pcb']} (PCB) | Pins compared: {s['pins_compared']}"
+        )
+        print(
+            f"  Errors: {s['errors']} (net-mismatch={s['pin_net_mismatches']}, "
+            f"missing-in-PCB={s['missing_in_pcb']}, missing-in-SCH={s['missing_in_sch']}) | "
+            f"Warnings: {s['warnings']} (unresolved={s['pins_unresolved']})"
+        )
+        print(f"  Nets: {s['nets_sch']} (SCH) / {s['nets_pcb']} (PCB)")
+        for d in res["diagnostics"][:25]:
+            print(f"  [{d['severity']}] {d['rule_id']} {'/'.join(d['refs'])} | {d['reason']}")
+        if len(res["diagnostics"]) > 25:
+            print(f"  ... ({len(res['diagnostics']) - 25} more diagnostics omitted; pass --json for full list)")
+        print(f"  Elapsed: {s['elapsed_ms']:.0f} ms (parse + reconcile, in-process)")
+        print(f"SCHDIFF_PASS = {res['pass']}")
     return 0 if res["pass"] else 2
 
 
@@ -205,6 +241,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_aud.add_argument("--snap-eps", type=float, default=None, help="Override geometry snapping tolerance in mm (default 0.005)")
     p_aud.add_argument("--json", action="store_true", help="Output machine-readable Diagnostic JSON")
     p_aud.set_defaults(func=_cmd_audit)
+
+    p_sch = sub.add_parser("schdiff", help="Cross-check schematic netlist against PCB netlist (offline)")
+    p_sch.add_argument("project", help="Path to .eprj3 project folder or .eprj3 file")
+    p_sch.add_argument("--json", action="store_true", help="Output machine-readable reconciliation JSON")
+    p_sch.set_defaults(func=_cmd_schdiff)
 
     p_iso = sub.add_parser("iso", help="Run 6-hop full-chain multi-channel isomorphism verifier (G45)")
     p_iso.add_argument("project", help="Path to .eprj3 folder, .eprj3 file, .epcb2, or .epro2")

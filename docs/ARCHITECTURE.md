@@ -18,6 +18,7 @@
 +-----------------------------------------------------------------------+
 | Layer 2: Deterministic Verification Engines (Python / C++ Ready)      |
 |   rules_gate.py (2mm Spatial Hash · 10 rules: 90°/acute/DFM + JSON)   |
+|   esch_parser.py + sch_diff.py (SCH netlist · DSU propagation · diff) |
 |   isomorphism.py (G45 6-Hop Full-Chain Multi-Channel GED Verifier)    |
 +-----------------------------------------------------------------------+
 | Layer 1: EasyEDA Pro V3 Document Parser                               |
@@ -55,5 +56,19 @@
 
 阈值集中在 `rules_gate.py` 顶部常量（`SNAP_EPS_MM`、`MIN_TRACE_WARN_MM`、`VIA_ANNULAR_MIN_MM` 等），`audit` 命令提供 `--min-trace-warn / --min-trace-error / --via-annular / --via-wall / --edge-clearance / --same-net-overlap / --snap-eps` 覆盖，`summary.thresholds` 回显生效值。
 
+### 2.3.2 原理图只读解析与 `SCH vs PCB` 对账（`esch_parser.py` / `sch_diff.py`）
+`.esch2` 与 `.epcb2` 同源，都是 `DOCHEAD` 分节的多文档日志，因此直接复用 `epcb_parser.parse_edoc_sections_from_text` 与 `replay_live_records`（含 `{}` 墓碑重放），不重复实现流式解析。
+
+关键约定（均由三套真实工程实测确认）：
+- **符号定位**：`COMPONENT` 的 `ATTR("Symbol")` 即目标 `SYMBOL` 文档的 `DOCHEAD.uuid`，按节建索引 1:1 命中，无需绕道 `partId`。
+- **器件过滤**：有位号且 `Convert to PCB != "no"` 的才算待对账器件；无位号但符号恰好 1 个 `PIN` 且带 `ATTR("Name")` 的是 `NetFlag` / `NetPort`（电源地标与跨页端口），必须作为网络命名源保留；0 脚无位号的是图框，忽略。
+- **网络来源**：仅 `WIRE` 的 `ATTR key="NET"` 与 1 脚 `NetFlag/NetPort` 的 `ATTR key="Name"`。`TEXT` 是非电气注释，**绝不**作为网络名。
+- **引脚变换**：符号局部 `(x, y)` 即电气端头，`world = component.xy + Rot_ccw(angle) · (mirror ? -x : x, y)`；三套板实测 CCW 在 90°/270° 上分别命中 8/18 与 35/236，CW 全为 0。
+- **网表传播**：单页内把导线端点、线段 T 接点、`NetFlag/NetPort` 端点与器件引脚端点做 0.1 mil 吸附 + 几何并查集，把标签传播到连通分量；同分量出现冲突标签时置空并计入 `ambiguous_nets`，避免误报为错网。
+- **对账口径**：以 `(ref, pin)` 为键，网络名去空白并统一大写；两侧都空（NC）视为一致；`BOARD` 伪位号（安装孔等板级图元）不参与器件对账。
+
+规则：`SCH-REF-MISSING-IN-PCB` / `SCH-REF-MISSING-IN-SCH` / `SCH-PIN-NET-MISMATCH`（ERROR），`SCH-NET-UNSYNCED` / `SCH-PIN-UNRESOLVED` / `SCH-PIN-MISSING-*`（WARN）。
+
 ### 2.4 与官方 `lceda-pro` 客户端的职责分工
+
 日常改线查错、CI 门禁与 AI 迭代全部走本地纯 Python 离线引擎（毫秒级反馈）；仅在最终出厂签字时通过 `lceda_bridge.py` 隔离调用一次官方 `lceda-pro --headless` 跑原生 DRC 盖章，把速度和准确度同时拉到极致。

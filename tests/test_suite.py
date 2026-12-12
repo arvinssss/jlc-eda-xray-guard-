@@ -23,6 +23,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 from jlc_xray_guard.bundler import build_offline_html  # noqa: E402
 from jlc_xray_guard.epcb_parser import extract_from_path  # noqa: E402
+from jlc_xray_guard.esch_parser import extract_project_sch, extract_sch_from_path  # noqa: E402
 from jlc_xray_guard.isomorphism import verify_isomorphism  # noqa: E402
 from jlc_xray_guard.lceda_bridge import run_headless_drc  # noqa: E402
 from jlc_xray_guard.rules_gate import (  # noqa: E402
@@ -30,6 +31,7 @@ from jlc_xray_guard.rules_gate import (  # noqa: E402
     check_manufacturing_geometry,
     run_board_audit,
 )
+from jlc_xray_guard.sch_diff import diff_sch_vs_pcb  # noqa: E402
 from generate_faulty_fixture import generate_faulty_demo  # noqa: E402
 
 P0_RULE_IDS = frozenset({
@@ -387,6 +389,90 @@ class TestJlcXrayGuard(unittest.TestCase):
         self.assertLess(elapsed_ms, 500.0, f"full-board audit took {elapsed_ms:.1f} ms")
         self.assertLess(res["summary"]["elapsed_ms"], 500.0)
         self.assertGreater(res["summary"]["elapsed_ms"], 0.0)
+
+
+    # ------------------------------------------------------------------
+    # P1 schematic (.esch2) read-only netlist + SCH vs PCB reconciliation
+    # ------------------------------------------------------------------
+    def test_p1_schdiff_golden_clean(self) -> None:
+        sch = extract_project_sch(EXAMPLES / "esc_4in1_6layer_65x65")
+        pcb = extract_from_path(EXAMPLES / "esc_4in1_6layer_65x65")
+        res = diff_sch_vs_pcb(sch, pcb)
+        self.assertTrue(res["pass"], res["diagnostics"][:3])
+        self.assertEqual(res["summary"]["errors"], 0)
+        self.assertEqual(res["summary"]["pins_unresolved"], 0)
+        self.assertEqual(res["summary"]["refs_sch"], 255)
+        self.assertEqual(res["summary"]["refs_pcb"], 255)
+        self.assertEqual(res["summary"]["pins_compared"], 841)
+
+    def test_p1_schdiff_buck_clean(self) -> None:
+        sch = extract_project_sch(EXAMPLES / "buck_40v3a_module")
+        pcb = extract_from_path(EXAMPLES / "buck_40v3a_module")
+        res = diff_sch_vs_pcb(sch, pcb)
+        self.assertTrue(res["pass"], res["diagnostics"][:3])
+        self.assertEqual(res["summary"]["errors"], 0)
+        self.assertEqual(res["summary"]["pins_unresolved"], 0)
+        self.assertEqual(res["summary"]["pins_compared"], 40)
+
+    def test_p1_schdiff_fault_demo_hits_gh2u(self) -> None:
+        sch = extract_project_sch(EXAMPLES / "fault_injection_demo")
+        pcb = extract_from_path(EXAMPLES / "fault_injection_demo")
+        res = diff_sch_vs_pcb(sch, pcb)
+        self.assertFalse(res["pass"])
+        mismatches = [d for d in res["diagnostics"] if d["rule_id"] == "SCH-PIN-NET-MISMATCH"]
+        self.assertEqual(len(mismatches), 1)
+        self.assertEqual(mismatches[0]["refs"], ["R_GH2U.2"])
+        self.assertIn("M2_GH_U", mismatches[0]["reason"])
+        self.assertIn("GND", mismatches[0]["reason"])
+
+    def test_p1_esch_tombstone_replay(self) -> None:
+        head = '{"type":"DOCHEAD","ticket":1}||{"docType":"SCH_PAGE","uuid":"pg1"}|'
+        w1 = '{"type":"WIRE","ticket":2,"id":"w1"}||{"zIndex":1}|'
+        a1 = '{"type":"ATTR","ticket":3,"id":"a1"}||{"parentId":"w1","key":"NET","value":"VCC"}|'
+        l1 = '{"type":"LINE","ticket":4,"id":"l1"}||{"startX":0,"startY":0,"endX":100,"endY":0,"lineGroup":"w1"}|'
+        w2 = '{"type":"WIRE","ticket":5,"id":"w2"}||{"zIndex":1}|'
+        a2 = '{"type":"ATTR","ticket":6,"id":"a2"}||{"parentId":"w2","key":"NET","value":"GND"}|'
+        l2 = '{"type":"LINE","ticket":7,"id":"l2"}||{"startX":0,"startY":10,"endX":100,"endY":10,"lineGroup":"w2"}|'
+        tombstone = '{"type":"WIRE","ticket":8,"id":"w1"}||{}|'
+
+        with tempfile.TemporaryDirectory() as td:
+            alive = Path(td) / "alive.esch2"
+            dead = Path(td) / "dead.esch2"
+            alive.write_text("\n".join([head, w1, a1, l1, w2, a2, l2]) + "\n", encoding="utf-8")
+            dead.write_text("\n".join([head, w1, a1, l1, w2, a2, l2, tombstone]) + "\n", encoding="utf-8")
+
+            alive_page = extract_sch_from_path(alive)
+            dead_page = extract_sch_from_path(dead)
+
+        self.assertEqual(alive_page["segments"], 2)
+        self.assertEqual(dead_page["segments"], 1)  # only w2 survives
+        self.assertEqual({f["name"] for f in dead_page["net_flags"]}, set())
+
+    def test_p1_schdiff_pin_missing_in_pcb(self) -> None:
+        # Regression for the inverted ref guard: U1 exists on both sides, but the
+        # schematic has an extra wired pin U1.9 that the PCB footprint lacks.
+        sch = {"pins": [
+            {"ref": "U1", "num": "1", "net": "VCC", "x_mm": 1.0, "y_mm": 1.0},
+            {"ref": "U1", "num": "9", "net": "EXTRA", "x_mm": 2.0, "y_mm": 2.0},
+        ]}
+        pcb = {"pads": [
+            {"ref": "U1", "num": "1", "net": "VCC", "x": 1.0, "y": 1.0},
+        ]}
+        res = diff_sch_vs_pcb(sch, pcb)
+        ids = [d["rule_id"] for d in res["diagnostics"]]
+        self.assertEqual(ids.count("SCH-PIN-MISSING-IN-PCB"), 1)
+        self.assertEqual(ids.count("SCH-PIN-MISSING-IN-SCH"), 0)
+        self.assertEqual(res["diagnostics"][0]["refs"], ["U1.9"])
+        self.assertEqual(res["summary"]["missing_in_pcb"], 0)
+
+    def test_p1_schdiff_cli_within_800ms(self) -> None:
+        start = time.perf_counter()
+        p = _run_cli("schdiff", str(EXAMPLES / "esc_4in1_6layer_65x65"), "--json")
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        self.assertEqual(p.returncode, 0, p.stderr)
+        data = json.loads(p.stdout)
+        self.assertTrue(data["pass"])
+        self.assertLess(elapsed_ms, 800.0, f"schdiff CLI took {elapsed_ms:.1f} ms")
 
 
 if __name__ == "__main__":
