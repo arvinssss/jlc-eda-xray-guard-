@@ -13,7 +13,10 @@
 >
 > **纯 Python 零第三方依赖开箱即用**（标准库 + 原生 HTML5 Canvas，零插件/零 MCP 样板）｜**可选 C++20 AVX-512 特化加速内核**（**7,207 行手写 SIMD C++20**，6 层 255 件连续全板间距审计 **`3.45 ms`** + 4 平面形态学铜颈审计 **`8.71 ms`**，**绝不依赖 Freerouting**）｜**只读隔离执行**（永不污染原工程）
 >
-> **免安装在线交互演示（GitHub Pages）**：👉 **[点此打开 6 层 255 器件实板 X-Ray 链路审计台](https://arvinssss.github.io/jlc-eda-xray-guard-/)**（浏览器纯本地运行，支持点击任意焊盘看**同类链路高亮**、**逐脚过关打卡**、**2×2 复用找茬**、**水流脉冲**、**虚拟万用表**，并可直接拖入你的 `.epcb2` / `.epro2` 零上传离线审板）
+> **免安装四合一在线交互演示台（GitHub Pages · 纯浏览器本地运行 · 0 后端 · 0 外链）**：
+> 👉 **[打开四合一审板驾驶舱](https://arvinssss.github.io/jlc-eda-xray-guard-/)** ｜ [🔬 2D 黄金板审板台 (`#golden`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#golden) ｜ [🚨 0-DRC 故障拦截实战 (`#faulty`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#faulty) ｜ [🧊 3D 悬空实板电流动画 (`#3d`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#3d) ｜ [📊 10关体检 & C++20 交互看板 (`#report`)](https://arvinssss.github.io/jlc-eda-xray-guard-/#report)
+>
+> 支持直接查看 6 层 255 器件实板**同类链路高亮 / 逐脚过关打卡 / 2×2 复用找茬 / 3D Z轴炸开大电流穿层动画 / 板厂阈值滑块实时翻转 / 拖入本地 `.epcb2` / `.epro2` 零上传离线审板**。
 >
 > 参赛话题：`#嘉立创EDA AI生态热身赛`
 
