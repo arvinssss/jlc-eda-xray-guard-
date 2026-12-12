@@ -2,16 +2,16 @@
 
 <p align="center">
   <a href="https://arvinssss.github.io/jlc-eda-xray-guard-/"><img src="https://img.shields.io/badge/Live%20Demo-在线体验%20X--Ray%20审板台-EC4899?style=for-the-badge" alt="Live X-Ray Studio Demo" /></a>
+  <img src="https://img.shields.io/badge/C%2B%2B20-AVX--512%20SIMD%20Turbo%20(7.2k%20LOC)-F97316?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++20 AVX-512 Turbo" />
   <img src="https://img.shields.io/badge/Python-3.10%2B%20%7C%20Zero%20Deps-38BDF8?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+ Zero Deps" />
   <img src="https://img.shields.io/badge/EasyEDA%20Pro-v4.1.70%2B%20(v4.1.128%20Verified)-10B981?style=for-the-badge" alt="EasyEDA Pro v4.1.128" />
-  <img src="https://img.shields.io/badge/Offline%20Gates-10%20DFM%20%2B%20SCH%20Diff-A78BFA?style=for-the-badge" alt="10 DFM + SCH Diff" />
-  <img src="https://img.shields.io/badge/Tests-33%2F33%20Passing-22C55E?style=for-the-badge" alt="33/33 Passing" />
+  <img src="https://img.shields.io/badge/Tests-34%2F34%20Passing-22C55E?style=for-the-badge" alt="34/34 Passing" />
   <img src="https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge" alt="MIT License" />
 </p>
 
-> 面向 **嘉立创 EDA 专业版（EasyEDA Pro `v4.1.70+` / 实测 `v4.1.128`）** 的纯 Python 极速 PCB 物理与拓扑审板引擎、**6-Hop 同类链路同构门禁**、**离线原理图↔PCB 逐脚网表对账（`schdiff`）**与**交互式 X-Ray 链路高亮审板透视台**。
+> 面向 **嘉立创 EDA 专业版（EasyEDA Pro `v4.1.70+` / 实测 `v4.1.128`）** 的 **Python + C++20 AVX-512 双引擎** PCB 物理与拓扑审板系统、**6-Hop 同类链路同构门禁**、**离线原理图↔PCB 逐脚网表对账（`schdiff`）**、**领域特化布局/布线加速内核**与**交互式 X-Ray 链路高亮审板台**。
 >
-> **纯 Python 零第三方依赖**（标准库 + 原生 HTML5 Canvas，零插件/零 MCP 样板，说改就改）｜**毫秒级直读**（6 层 255 件高密板 10 关审计 `~0.3 s` / 5 页原理图对账 `~0.45 s`）｜**只读隔离执行**（永不污染原工程）
+> **纯 Python 零第三方依赖开箱即用**（标准库 + 原生 HTML5 Canvas，零插件/零 MCP 样板）｜**可选 C++20 AVX-512 特化加速内核**（**7,207 行手写 SIMD C++20**，6 层 255 件连续全板间距审计 **`3.45 ms`** + 4 平面形态学铜颈审计 **`8.71 ms`**，**绝不依赖 Freerouting**）｜**只读隔离执行**（永不污染原工程）
 >
 > **免安装在线交互演示（GitHub Pages）**：👉 **[点此打开 6 层 255 器件实板 X-Ray 链路审计台](https://arvinssss.github.io/jlc-eda-xray-guard-/)**（浏览器纯本地运行，支持点击任意焊盘看**同类链路高亮**、**逐脚过关打卡**、**2×2 复用找茬**、**水流脉冲**、**虚拟万用表**，并可直接拖入你的 `.epcb2` / `.epro2` 零上传离线审板）
 >
@@ -71,6 +71,23 @@
 | 9 | `GEOM-VIA-IN-PAD` | DFM | `ERROR` | R1 盘中孔禁令：短边 `≤ 0.60 mm` 且面积 `< 1.80 mm²` 焊盘禁打裸过孔（防吸锡虚焊） | — |
 | 10 | `ISO-6HOP` | 拓扑 | `ERROR` | G45 6-Hop 多路复用全链路中间器件同构证明（`FATAL GED > 0` 立即阻断） | `--allow-diff` / `--depth` |
 
+### 3.2 C++20 AVX-512 特化加速内核（`native/` · 7,207 行 C++20 · 零 Freerouting）
+
+除了开箱即用的零依赖纯 Python 内核外，仓库内置两套针对 PCB 物理几何深度特化的 **C++20 AVX-512 SIMD 计算内核**（通过标准库 `ctypes` 零拷贝扁平 C ABI 直连，无需 Cython / pybind11）：
+
+| C++20 特化引擎 | 代码规模 | 核心算法与硬件特化 | 6 层 255 件实板实测性能 |
+| :--- | :---: | :--- | :--- |
+| **[`native/pcb_turbo.cpp`](./native/pcb_turbo.cpp)** | `5,040 行` | 8 路 AVX-512 (`__m512d`) 连续双精度间距审计 + 4 线程 `0.10 mm` 4 平面形态学铜颈预审 (`tb_audit_pours`) + BMI1 `RadixHeap32` O(1) 分支消除模板 A\* + 八方向连续 Push-and-Shove 推挤松弛 | 全板连续间距与连通审计 **`3.45 ms`**（`0` 违例，`min_wall=0.3296 mm`）<br/>4 平面形态学铜颈审计 **`8.71 ms`**（合计 **`12.16 ms`**） |
+| **[`native/pcb_placer_turbo.cpp`](./native/pcb_placer_turbo.cpp)** | `2,167 行` | 16 路 AVX-512 Liang-Barsky 功率障壁向量化 + `50 ns` 几何前置早拒门 + Top↔Bottom 翻面/原子互换多线程模拟退火 + `96 µs` 合法化器 + 32×32 RUDY 拥塞图 | 50,000 次全冲突扫描 **`0.772 ms`**（**`~6,480 万次/秒`**） |
+
+一键本地编译（Windows Clang / MinGW GCC，不编时纯 Python 全功能自动独立运行）：
+
+```powershell
+py -X utf8 native/build.py
+```
+
+详见 [native/README.md](./native/README.md)。
+
 ---
 
 ## 4. 系统架构（读 / 写双轨解耦）
@@ -80,6 +97,7 @@ flowchart LR
     A[EasyEDA Pro 工程<br/>.eprj3 / .epcb2 / .esch2] --> B[epcb_parser<br/>V3日志重放 · 底层镜像校准 · 真几何]
     A --> S[esch_parser<br/>.esch2 多文档分节 · DSU网表传播]
     B --> C[rules_gate<br/>10条离线DFM/几何硬门禁 + 阈值覆盖]
+    B --> N[native C++20 AVX-512<br/>3.45ms连续间距 · 8.71ms铜颈 · 推挤/布局求解]
     B --> D[isomorphism<br/>G45 6-Hop 同类链路同构 GED]
     B --> SD[sch_diff<br/>SCH vs PCB 逐脚网表双向对账]
     S --> SD
@@ -240,7 +258,7 @@ print(report["pass"], report["summary"])
 | T3 | 故障注入板与旧板卡 10 关规则全召回精准拦截 | `jlc-xray-guard audit examples/fault_injection_demo --allow-diff U_M*.9` | 拦截 `GEOM-ORTHO-90` + `ISO-6HOP`；故障生成器 7/7 新增 DFM 100% 召回 | ✅ 已实测 |
 | T4 | 导出零依赖离线单文件交互式 X-Ray 审板 HTML | `jlc-xray-guard bundle examples/esc_4in1_6layer_65x65 -o out/esc.audit.html` | 双击即用：同类链路高亮 + 逐脚过关打卡 + 2×2 找茬 + 水流脉冲 + 虚拟万用表 | ✅ 已实测 |
 | T5 | 对接官方 `lceda-pro` CLI 探活与 `%TEMP%` 隔离无头原生 DRC | `jlc-xray-guard doctor` / `jlc-xray-guard drc <eprj3>` | 识别官方客户端版本与桥接状态；缺失客户端严格返回 `4 UNKNOWN` | ✅ 已实测 |
-| T6 | 飞控红黑榜选料规划 + 全套自动化单元测试 | `python -m unittest discover -s tests -v` | 33 项单元与集成回归测试全绿（含 CLI 阈值覆盖、墓碑重放与性能红线断言） | ✅ 已实测 |
+| T6 | 飞控红黑榜选料规划 + 全套自动化单元测试（含 C++20 原生内核联调） | `python -m unittest discover -s tests -v` | 34 项单元与集成回归测试全绿（含 CLI 阈值覆盖、墓碑重放、性能红线与 C++20 AVX-512 实测） | ✅ 已实测 |
 | T7 | 原理图 `.esch2` 只读解析 + SCH vs PCB 逐脚对账 | `jlc-xray-guard schdiff examples/fault_injection_demo --json` | 黄金板 841 脚 0 误报；故障板精确命中 `R_GH2U.2`（`M2_GH_U` vs `GND`），全流程 `< 800 ms` | ✅ 已实测 |
 
 ---

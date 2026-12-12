@@ -37,3 +37,16 @@ out/
 tmp/
 .DS_Store
 Thumbs.db
+
+# Compiled native C++ binaries & profile data
+*.dll
+*.so
+*.dylib
+*.o
+*.obj
+*.a
+*.lib
+*.exp
+*.profraw
+*.profdata
+native/build/

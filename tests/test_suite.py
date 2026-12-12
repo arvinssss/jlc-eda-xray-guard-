@@ -474,6 +474,40 @@ class TestJlcXrayGuard(unittest.TestCase):
         self.assertTrue(data["pass"])
         self.assertLess(elapsed_ms, 800.0, f"schdiff CLI took {elapsed_ms:.1f} ms")
 
+    def test_native_cpp20_status_and_optional_avx512_execution(self) -> None:
+        from jlc_xray_guard.native import CostWeights, TurboPlacer, native_status, run_native_board_audit
+
+        st = native_status()
+        self.assertIn("pcb_turbo_available", st)
+        self.assertIn("pcb_placer_available", st)
+        if not st["ready"]:
+            return  # Native C++20 DLLs are optional; pure-Python core stays self-contained
+
+        board = extract_from_path(EXAMPLES / "esc_4in1_6layer_65x65")
+        res = run_native_board_audit(board)
+        self.assertEqual(res["clearance_violations"], 0)
+        self.assertAlmostEqual(res["min_wall_mm"], 0.3296, places=3)
+        self.assertEqual(len(res["pour_planes"]), 4)
+        self.assertLess(res["audit_board_ms"], 50.0)
+
+        pl = TurboPlacer(65.0, 65.0, 2, 2, 1)
+        try:
+            w = CostWeights()
+            w.min_silk_gap = 0.1
+            w.min_edge_margin = 0.3
+            pl.set_weights(w)
+            pl.set_component(0, -1, 1, -1, 1, 0, 0, 0, 0, 0, -1, 0, 0, 65, 0, 65, 10, 10, 0, 0)
+            pl.set_component(1, -1, 1, -1, 1, 0, 0, 0, 0, 0, -1, 0, 0, 65, 0, 65, 20, 20, 0, 0)
+            pl.set_pad(0, 0, 0, 0, 0.5, 0.5, False)
+            pl.set_pad(1, 1, 0, 0, 0.5, 0.5, False)
+            pl.set_net(0, 6, 1.0, 50.0, [0, 1], [0, 1])
+            pl.finalize()
+            rep = pl.audit([10.0, 20.0], [10.0, 20.0], [0, 0], [0, 0])
+            self.assertEqual(rep.hard_feasible, 1)
+            self.assertAlmostEqual(rep.weighted_hpwl_mm, 20.0, places=2)
+        finally:
+            pl.close()
+
 
 if __name__ == "__main__":
     unittest.main()

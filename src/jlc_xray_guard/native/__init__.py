@@ -1,0 +1,204 @@
+"""Optional C++20 AVX-512 native acceleration layer for `jlc-eda-xray-guard`.
+
+All pure-Python audit, isomorphism, schematic diff, and X-Ray studio features work
+without compiling native code. Building `native/build.py` unlocks sub-10 ms C++20
+SIMD continuous clearance audits, 4-plane morphological pour neck-down checks,
+octilinear PathFinder / push-and-shove routing, and AVX-512 SA placement.
+"""
+from __future__ import annotations
+
+import math
+import time
+from typing import Any
+
+from .pcb_placer_turbo import (
+    AuditReport,
+    CostWeights,
+    MstEdgeOut,
+    TurboPlacer,
+    find_placer_lib,
+)
+from .pcb_turbo import (
+    CAuditViol,
+    CFill,
+    CJob,
+    CLine,
+    CPad,
+    CPourAudit,
+    CVia,
+    NativeBoardSync,
+    audit_board,
+    audit_pours,
+    find_turbo_lib,
+)
+
+
+def native_status() -> dict[str, Any]:
+    """Report whether the compiled C++20 native engines are available."""
+    turbo = find_turbo_lib()
+    placer = find_placer_lib()
+    return {
+        "pcb_turbo_available": turbo is not None,
+        "pcb_turbo_path": str(turbo) if turbo else None,
+        "pcb_placer_available": placer is not None,
+        "pcb_placer_path": str(placer) if placer else None,
+        "ready": turbo is not None and placer is not None,
+    }
+
+
+class _ExtractedBoardCtx:
+    """Adapter bridging `epcb_parser.extract_from_path()` output into `pcb_turbo`."""
+
+    def __init__(self, board: dict[str, Any]) -> None:
+        outline = board.get("outline") or []
+        if outline:
+            xs = [float(p[0]) for p in outline]
+            ys = [float(p[1]) for p in outline]
+            ox, oy = min(xs), min(ys)
+            self.board_w = max(xs) - ox
+            self.board_h = max(ys) - oy
+        else:
+            ox, oy = 0.0, 0.0
+            self.board_w = float(board.get("meta", {}).get("widthMm", 100.0))
+            self.board_h = float(board.get("meta", {}).get("heightMm", 100.0))
+
+        self.m3_holes: list[tuple[float, float]] = []
+        self.all_pads: list[tuple[str, str, str, float, float, float, float, int]] = []
+        for p in board.get("pads") or []:
+            px = float(p["x"]) - ox
+            py = float(p["y"]) - oy
+            poly = p.get("poly") or []
+            if len(poly) >= 3:
+                pxs = [float(pt[0]) - ox for pt in poly]
+                pys = [float(pt[1]) - oy for pt in poly]
+                pw = max(pxs) - min(pxs)
+                ph = max(pys) - min(pys)
+            else:
+                pw = float(p.get("w", 0.4))
+                ph = float(p.get("h", 0.4))
+            hole = float(p.get("hole", 0.0))
+            ref = str(p.get("ref") or "")
+            if ref.upper() == "BOARD" and hole >= 2.0:
+                self.m3_holes.append((px, py))
+                continue
+            self.all_pads.append((
+                ref,
+                str(p.get("num") or ""),
+                str(p.get("net") or ""),
+                px, py, pw, ph,
+                int(p.get("layer", 1)),
+            ))
+
+        self.vias: list[dict[str, Any]] = [
+            {
+                "x": float(v["x"]) - ox,
+                "y": float(v["y"]) - oy,
+                "hole": float(v.get("hole", 0.2)),
+                "dia": float(v.get("d", 0.4)),
+                "net": str(v.get("net") or ""),
+                "tag": "",
+            }
+            for v in (board.get("vias") or [])
+        ]
+
+        self.lines: list[dict[str, Any]] = [
+            {
+                "x1": float(ln["x1"]) - ox,
+                "y1": float(ln["y1"]) - oy,
+                "x2": float(ln["x2"]) - ox,
+                "y2": float(ln["y2"]) - oy,
+                "w": float(ln.get("w", 0.2)),
+                "layer": int(ln.get("layer", 1)),
+                "net": str(ln.get("net") or ""),
+                "tag": "",
+            }
+            for ln in (board.get("lines") or [])
+        ]
+
+        self.fills: list[dict[str, Any]] = []
+        for fl in board.get("fills") or []:
+            if fl.get("isMask"):
+                continue
+            poly = fl.get("poly") or []
+            if len(poly) < 3:
+                continue
+            fxs = [float(pt[0]) - ox for pt in poly]
+            fys = [float(pt[1]) - oy for pt in poly]
+            self.fills.append({
+                "x0": min(fxs), "y0": min(fys),
+                "x1": max(fxs), "y1": max(fys),
+                "layer": int(fl.get("layer", 1)),
+                "net": str(fl.get("net") or ""),
+            })
+
+
+def run_native_board_audit(
+    board: dict[str, Any],
+    *,
+    clr_min: float = 0.200,
+    wall_min: float = 0.300,
+    include_pours: bool = True,
+) -> dict[str, Any]:
+    """Run C++20 AVX-512 full-board continuous clearance & morphological pour audit."""
+    ctx = _ExtractedBoardCtx(board)
+    ctx._turbo_sync = NativeBoardSync(ctx, board_w=ctx.board_w, board_h=ctx.board_h, m3_holes=ctx.m3_holes)
+    ctx._turbo_sync.sync()
+    t0 = time.perf_counter()
+    try:
+        res = audit_board(
+            ctx,
+            clr_min=clr_min,
+            wall_min=wall_min,
+            check_fills_vs_all=False,
+            check_l3_vbat=True,
+            check_conn_all=True,
+        )
+        t_board = (time.perf_counter() - t0) * 1000.0
+        pours: list[dict[str, Any]] = []
+        t_pours = 0.0
+        if include_pours:
+            tp0 = time.perf_counter()
+            pours = audit_pours(ctx)
+            t_pours = (time.perf_counter() - tp0) * 1000.0
+    finally:
+        ctx._turbo_sync = None
+
+    total_ms = (time.perf_counter() - t0) * 1000.0
+    return {
+        "engine": "C++20 AVX-512 (pcb_turbo)",
+        "board_mm": [round(ctx.board_w, 2), round(ctx.board_h, 2)],
+        "primitives": {
+            "pads": len(ctx.all_pads),
+            "vias": len(ctx.vias),
+            "lines": len(ctx.lines),
+            "fills": len(ctx.fills),
+        },
+        "clearance_violations": len(res["clr_viol"]),
+        "clearance_samples": res["clr_viol"][:20],
+        "min_wall_mm": round(res["min_wall"], 4) if math.isfinite(res["min_wall"]) else None,
+        "vbat_disc_vias": len(res["vbat_disc_vias"]),
+        "unconnected_nets": res["unconn"],
+        "pour_planes": pours,
+        "audit_board_ms": round(t_board, 2),
+        "audit_pours_ms": round(t_pours, 2),
+        "elapsed_ms": round(total_ms, 2),
+    }
+
+
+__all__ = [
+    "AuditReport",
+    "CAuditViol",
+    "CFill",
+    "CJob",
+    "CLine",
+    "CPad",
+    "CPourAudit",
+    "CVia",
+    "CostWeights",
+    "MstEdgeOut",
+    "TurboPlacer",
+    "find_placer_lib",
+    "find_turbo_lib",
+    "native_status",
+    "run_native_board_audit",
+]
