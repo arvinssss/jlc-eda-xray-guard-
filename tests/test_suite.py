@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -299,6 +300,30 @@ class TestJlcXrayGuard(unittest.TestCase):
         edge_board = _synthetic_board(pads=[_pad("N", 0.80, 10, w=0.50, h=1.50, rot=90.0)])
         edge_diags = [d for d in check_manufacturing_geometry(edge_board) if d["rule_id"] == "GEOM-EDGE-CLEARANCE"]
         self.assertEqual(len(edge_diags), 1)
+
+    def test_parser_bottom_layer_mirror_rotation_alignment(self) -> None:
+        # Regression for epcb_parser.xform_local_pt: bottom-layer footprints must use
+        # MirrorX(Rot(+ang)) == _rot_pt(-lx, ly, -ang). With the old +ang the four
+        # J_SWD headers were rotated 180 deg, swapping pin 1<->4 and 2<->3, so zero
+        # pad centres landed on a same-net trace endpoint.
+        board = extract_from_path(EXAMPLES / "esc_4in1_6layer_65x65")
+        lines = board["lines"]
+        pads = [p for p in board["pads"] if str(p.get("ref", "")).startswith("J_SWD")]
+        self.assertEqual(len(pads), 16)
+
+        matched = 0
+        for pad in pads:
+            best, best_net = 9e9, None
+            for ln in lines:
+                if int(ln["layer"]) != int(pad.get("layer", 1)):
+                    continue
+                for x, y in ((float(ln["x1"]), float(ln["y1"])), (float(ln["x2"]), float(ln["y2"]))):
+                    d = math.hypot(float(pad["x"]) - x, float(pad["y"]) - y)
+                    if d < best:
+                        best, best_net = d, ln["net"]
+            if best < 0.01 and best_net == pad.get("net"):
+                matched += 1
+        self.assertEqual(matched, 16, f"only {matched}/16 bottom-layer pads aligned with same-net traces")
 
     def test_p0_s9_golden_diagnostic_set_unchanged(self) -> None:
         # Baseline captured before the P0 rule pack landed (commit 78bde5b):

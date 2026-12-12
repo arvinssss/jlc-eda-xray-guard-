@@ -689,8 +689,11 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
 
     def xform_local_pt(lx: float, ly: float, cx: float, cy: float, ang: float, is_bot: bool) -> tuple[float, float]:
         if is_bot:
-            lx = -lx
-        rx, ry = _rot_pt(lx, ly, ang)
+            # EasyEDA Pro bottom side == MirrorX(Rot(+ang)) == _rot_pt(-lx, ly, -ang).
+            # Using +ang here flips the footprint by 180 deg (pin 1 <-> pin 4).
+            rx, ry = _rot_pt(-lx, ly, -ang)
+        else:
+            rx, ry = _rot_pt(lx, ly, ang)
         return (cx + rx) * MIL_TO_MM, (cy + ry) * MIL_TO_MM
 
     for cid, cb in comps_raw.items():

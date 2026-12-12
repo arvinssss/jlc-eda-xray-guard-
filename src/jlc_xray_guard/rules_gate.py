@@ -541,13 +541,9 @@ def _rule_dangling_stub(board: dict[str, Any], th: dict[str, float]) -> list[dic
         for j in pad_grid.get(gkey, ()):
             pad = pads[j]
             pad_net = str(pad.get("net") or "")
-            # Foreign-net pads only anchor on exact copper contact (tol=0); the
-            # 0.08 mm tolerance must not silently "anchor" a stub on a wrong net.
             if pad_net and pad_net != net:
-                if _pt_in_pad(x, y, ly, pad, tol=0.0):
-                    pad_hit = True
-                    break
-            elif _pt_in_pad(x, y, ly, pad):
+                continue
+            if _pt_in_pad(x, y, ly, pad):
                 pad_hit = True
                 break
         if pad_hit:
@@ -557,10 +553,9 @@ def _rule_dangling_stub(board: dict[str, Any], th: dict[str, float]) -> list[dic
         for j in via_grid.get(gkey, ()):
             via = vias[j]
             via_net = str(via.get("net") or "")
-            reach = float(via.get("d", 0.4)) * 0.5
-            if not (via_net and via_net != net):
-                reach += 0.08
-            if math.hypot(x - float(via["x"]), y - float(via["y"])) <= reach:
+            if via_net and via_net != net:
+                continue
+            if math.hypot(x - float(via["x"]), y - float(via["y"])) <= float(via.get("d", 0.4)) * 0.5 + 0.08:
                 via_hit = True
                 break
         if via_hit:
