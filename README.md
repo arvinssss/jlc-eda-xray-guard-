@@ -34,7 +34,7 @@
 ```mermaid
 flowchart LR
     A[EasyEDA Pro 工程<br/>.eprj3 / .epcb2 / .epro2] --> B[epcb_parser<br/>V3日志重放与真几何提取]
-    B --> C[rules_gate<br/>几何90°/锐角 + 诊断JSON]
+    B --> C[rules_gate<br/>90°/锐角 + 7条DFM + 诊断JSON]
     B --> D[isomorphism<br/>6-Hop多路子图同构GED]
     B --> E[studio_server / bundler<br/>2D X-Ray · 虚拟万用表 · 2x2找茬]
     A --> F[lceda_bridge<br/>临时副本隔离 + 官方 lceda-pro --headless DRC]
@@ -55,7 +55,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **V3 格式解析 (`epcb_parser`)** | 无损重放 `.epcb2` / `.epro2` / `.eprj3` 日志文档（含墓碑删除与 `10-mil` 铺铜解码），提取 4 类内嵌文档（SYMBOL / DEVICE / FOOTPRINT / PCB）真几何与电气属性 | 标准化 `BoardData` JSON |
 | **6-Hop 全链路同构门禁 (`iso`)** | 自动识别多路复用器件簇（如 `U_M1..4`、`U_DRV1..4`、`Q_1UH..4UH`），沿每个引脚跨无源件递归遍历至 6 跳，以多重集图编辑距离（GED）抓出任何单路阻容值、极性或连线偏差 | 退出码 `0 PASS / 2 FAIL` + 引脚级 Diff |
-| **确定性几何审计 (`audit`)** | 精准识别游离 90° 直角折弯（`GEOM-ORTHO-90`，自动豁免焊盘/过孔/实心铜皮内锚点）与锐角蚀刻陷阱（`GEOM-ACUTE-TRAP`），合并输出 `schema_version: 1.0` 机器可读诊断单 | 人类可读摘要或 `--json` 精确坐标诊断 |
+| **确定性几何审计 (`audit`)** | 10 条离线规则：几何 `GEOM-ORTHO-90` / `GEOM-ACUTE-TRAP` / `GEOM-NON-OCTILINEAR` / `GEOM-NARROW-TRACE` / `GEOM-VIA-ANNULAR-WALL` / `GEOM-EDGE-CLEARANCE` / `GEOM-VIA-IN-PAD`（R1 盘中孔禁令），拓扑 `TOPO-SAME-NET-OVERLAP` / `TOPO-DANGLING-STUB`（G43 悬空线头）与 `ISO-6HOP`；阈值按 JLC 6 层 1 oz 基线内置为模块常量，可用 CLI 按板厂工艺覆盖；合并输出 `schema_version: 1.0` 机器可读诊断单 | 人类可读摘要或 `--json` 精确坐标诊断 |
 | **官方无头原生 DRC 桥接 (`drc`)** | 封装嘉立创官方 `lceda-pro`（`v4.1.70+`）无头会话，**强制复制工程至 `%TEMP%` 隔离运行**，绝不修改用户原工程；杜绝“未检测到客户端却误报通过” | 退出码 `0 PASS / 2 FAIL / 4 UNKNOWN` |
 | **PCB X-Ray 审板透视台 (`studio` / `bundle`)** | 零依赖 Web 审板台，支持 5 大审板模式（按芯片逐脚 / 2×2 同比例尺复用找茬 / 测试向量 / 网络 / BOM）、单步水流透视、节点矩阵虚拟数字万用表、局域网扫码协同及离线单文件 HTML 导出 | 浏览器实时交互或离线 `.audit.html` |
 | **Python SDK（直接导入）** | `from jlc_xray_guard import extract_from_path, run_board_audit, verify_isomorphism`；无死板插件框架束缚，加规则、接 C++ 扩展、改输出格式随改随跑 | 纯 Python 字典 / JSON |
@@ -100,7 +100,8 @@ PYTHONPATH=src python3 -m jlc_xray_guard --help
 
 | 命令 | 用途 | 示例 |
 | :--- | :--- | :--- |
-| `jlc-xray-guard audit <path>` | 运行离线几何 + 6-Hop 同构综合审计 | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --allow-diff U_M*.9 --json` |
+| `jlc-xray-guard audit <path>` | 运行离线几何 + DFM + 6-Hop 同构综合审计 | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --allow-diff U_M*.9 --json` |
+| `jlc-xray-guard audit <path> --via-annular ...` | 按板厂工艺覆盖 DFM 阈值（`--min-trace-warn` / `--min-trace-error` / `--via-annular` / `--via-wall` / `--edge-clearance` / `--same-net-overlap` / `--snap-eps`，单位 mm） | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --via-annular 0.09 --edge-clearance 0.25` |
 | `jlc-xray-guard iso <path>` | 单独运行 6-Hop 多路复用同构门禁 | `jlc-xray-guard iso examples/fault_injection_demo --allow-diff U_M*.9` |
 | `jlc-xray-guard drc <eprj3>` | 在临时副本上运行官方 `lceda-pro --headless` 原生 DRC | `jlc-xray-guard drc examples/buck_40v3a_module --json` |
 | `jlc-xray-guard extract <path>` | 提取工程拓扑与几何摘要或完整 JSON | `jlc-xray-guard extract examples/buck_40v3a_module -o out/board.json` |

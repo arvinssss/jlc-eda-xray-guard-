@@ -6,7 +6,9 @@ both human CI/CD gates and LLM closed-loop self-repair workflows (zero external 
 from __future__ import annotations
 
 import math
+import time
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,30 @@ LAYER_NAMES = {
     18: "L5_Inner4",
     19: "L6i_Inner5",
     20: "L7i_Inner6",
+}
+
+# ---------------------------------------------------------------------------
+# Manufacturing / DFM thresholds — JLC 6-layer 1 oz standard-process baseline.
+# Kept as module constants so a board house (or a specific design) can override
+# them from the CLI without touching rule code.
+# ---------------------------------------------------------------------------
+SNAP_EPS_MM = 0.005           # axis / collinearity snapping tolerance
+MIN_TRACE_WARN_MM = 0.127     # JLC 6L 1oz minimum trace width
+MIN_TRACE_ERROR_MM = 0.090    # hard DFM floor
+VIA_ANNULAR_MIN_MM = 0.075    # JLC 6L minimum annular ring
+VIA_HOLE_WALL_MIN_MM = 0.300  # minimum hole-wall to hole-wall gap
+BOARD_EDGE_MIN_MM = 0.300     # copper to board outline
+SAME_NET_OVERLAP_MIN_MM = 0.020
+MIN_SEG_LEN_MM = 0.050
+
+DEFAULT_RULE_THRESHOLDS: dict[str, float] = {
+    "snap_eps": SNAP_EPS_MM,
+    "min_trace_warn": MIN_TRACE_WARN_MM,
+    "min_trace_error": MIN_TRACE_ERROR_MM,
+    "via_annular_min": VIA_ANNULAR_MIN_MM,
+    "via_wall_min": VIA_HOLE_WALL_MIN_MM,
+    "board_edge_min": BOARD_EDGE_MIN_MM,
+    "same_net_overlap_min": SAME_NET_OVERLAP_MIN_MM,
 }
 
 
@@ -190,14 +216,588 @@ def check_trace_geometry(board: dict[str, Any]) -> list[dict[str, Any]]:
     return diagnostics
 
 
+# ---------------------------------------------------------------------------
+# Manufacturing / DFM rules (P0). Pure-Python, deterministic, 2 mm spatial hash.
+# ---------------------------------------------------------------------------
+def _layer_label(layer: int) -> str:
+    return LAYER_NAMES.get(layer, f"Layer_{layer}")
+
+
+def _diag(
+    rule_id: str,
+    severity: str,
+    layer: int | str,
+    net: str | None,
+    xy: tuple[float, float],
+    reason: str,
+    fix: str,
+) -> dict[str, Any]:
+    return {
+        "rule_id": rule_id,
+        "severity": severity,
+        "layer": _layer_label(layer) if isinstance(layer, int) else layer,
+        "net": net or "(unassigned)",
+        "refs": [],
+        "xy_mm": [round(float(xy[0]), 3), round(float(xy[1]), 3)],
+        "reason": reason,
+        "suggested_fix": fix,
+    }
+
+
+def _dist_pt_seg(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+    vx, vy = bx - ax, by - ay
+    wx, wy = px - ax, py - ay
+    l2 = vx * vx + vy * vy
+    t = 0.0 if l2 == 0 else max(0.0, min(1.0, (wx * vx + wy * vy) / l2))
+    return math.hypot(px - (ax + t * vx), py - (ay + t * vy))
+
+
+def _segments_cross(p: tuple[float, float], q: tuple[float, float],
+                    r: tuple[float, float], s: tuple[float, float]) -> bool:
+    def cross(o: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    d1, d2 = cross(r, s, p), cross(r, s, q)
+    d3, d4 = cross(p, q, r), cross(p, q, s)
+    return ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0))
+
+
+def _dist_seg_seg(p: tuple[float, float], q: tuple[float, float],
+                  r: tuple[float, float], s: tuple[float, float]) -> float:
+    if _segments_cross(p, q, r, s):
+        return 0.0
+    return min(
+        _dist_pt_seg(p[0], p[1], r[0], r[1], s[0], s[1]),
+        _dist_pt_seg(q[0], q[1], r[0], r[1], s[0], s[1]),
+        _dist_pt_seg(r[0], r[1], p[0], p[1], q[0], q[1]),
+        _dist_pt_seg(s[0], s[1], p[0], p[1], q[0], q[1]),
+    )
+
+
+def _closest_on_seg(px: float, py: float, ax: float, ay: float,
+                    bx: float, by: float) -> tuple[float, float]:
+    vx, vy = bx - ax, by - ay
+    l2 = vx * vx + vy * vy
+    t = 0.0 if l2 == 0 else max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / l2))
+    return (ax + t * vx, ay + t * vy)
+
+
+def _pt_rect_dist(px: float, py: float, cx: float, cy: float, w: float, h: float) -> float:
+    dx = max(abs(px - cx) - w * 0.5, 0.0)
+    dy = max(abs(py - cy) - h * 0.5, 0.0)
+    return math.hypot(dx, dy)
+
+
+def _rect_seg_dist(cx: float, cy: float, w: float, h: float,
+                   a: tuple[float, float], b: tuple[float, float]) -> float:
+    x0, x1 = cx - w * 0.5, cx + w * 0.5
+    y0, y1 = cy - h * 0.5, cy + h * 0.5
+    if x0 <= a[0] <= x1 and y0 <= a[1] <= y1:
+        return 0.0
+    if x0 <= b[0] <= x1 and y0 <= b[1] <= y1:
+        return 0.0
+    corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    for i in range(4):
+        if _segments_cross(a, b, corners[i], corners[(i + 1) % 4]):
+            return 0.0
+    best = min(_dist_pt_seg(c[0], c[1], a[0], a[1], b[0], b[1]) for c in corners)
+    best = min(best, _pt_rect_dist(a[0], a[1], cx, cy, w, h))
+    best = min(best, _pt_rect_dist(b[0], b[1], cx, cy, w, h))
+    return best
+
+
+def _pad_seg_dist(pad: dict[str, Any], a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Distance from a segment to a pad, honouring polygon shape and pad rotation."""
+    poly = pad.get("poly")
+    if poly and len(poly) >= 3:
+        pts = [(float(p[0]), float(p[1])) for p in poly]
+        if _pt_in_poly(a[0], a[1], poly) or _pt_in_poly(b[0], b[1], poly):
+            return 0.0
+        return min(
+            _dist_seg_seg(pts[i], pts[(i + 1) % len(pts)], a, b)
+            for i in range(len(pts))
+        )
+
+    px, py = float(pad["x"]), float(pad["y"])
+    w, h = float(pad.get("w", 0.4)), float(pad.get("h", 0.4))
+    rot = math.radians(-float(pad.get("rot", 0.0)))
+    cos_r, sin_r = math.cos(rot), math.sin(rot)
+
+    def to_local(pt: tuple[float, float]) -> tuple[float, float]:
+        dx, dy = pt[0] - px, pt[1] - py
+        return (dx * cos_r - dy * sin_r, dx * sin_r + dy * cos_r)
+
+    return _rect_seg_dist(0.0, 0.0, w, h, to_local(a), to_local(b))
+
+
+def _cells_for_bbox(x0: float, y0: float, x1: float, y1: float, cell: float) -> Iterator[tuple[int, int]]:
+    for cx in range(int(math.floor(x0 / cell)), int(math.floor(x1 / cell)) + 1):
+        for cy in range(int(math.floor(y0 / cell)), int(math.floor(y1 / cell)) + 1):
+            yield cx, cy
+
+
+def _iter_rings(node: Any) -> Iterator[list[list[float]]]:
+    """Yield closed rings from arbitrarily nested pour/fill polygon structures."""
+    if not isinstance(node, (list, tuple)) or len(node) < 3:
+        return
+    if all(
+        isinstance(p, (list, tuple)) and len(p) >= 2
+        and isinstance(p[0], (int, float)) and isinstance(p[1], (int, float))
+        for p in node
+    ):
+        yield [[float(p[0]), float(p[1])] for p in node]
+        return
+    for child in node:
+        yield from _iter_rings(child)
+
+
+def _pt_in_pad_any(x: float, y: float, pad: dict[str, Any]) -> bool:
+    poly = pad.get("poly")
+    if poly and len(poly) >= 3:
+        xs = [float(p[0]) for p in poly]
+        ys = [float(p[1]) for p in poly]
+        if min(xs) <= x <= max(xs) and min(ys) <= y <= max(ys):
+            return _pt_in_poly(x, y, poly)
+        return False
+    px, py = float(pad["x"]), float(pad["y"])
+    w = float(pad.get("w", 0.4)) * 0.5
+    h = float(pad.get("h", 0.4)) * 0.5
+    ang = math.radians(-float(pad.get("rot", 0.0)))
+    dx, dy = x - px, y - py
+    lx = dx * math.cos(ang) - dy * math.sin(ang)
+    ly = dx * math.sin(ang) + dy * math.cos(ang)
+    return abs(lx) <= w and abs(ly) <= h
+
+
+def _copper_regions(board: dict[str, Any]) -> list[tuple[int, str, tuple[float, float, float, float], list[list[float]]]]:
+    """Same-net copper areas (fills + pour rings) used to anchor trace endpoints."""
+    regions: list[tuple[int, str, tuple[float, float, float, float], list[list[float]]]] = []
+    for fl in board.get("fills") or []:
+        if fl.get("isMask"):
+            continue
+        poly = fl.get("poly") or []
+        if len(poly) >= 3:
+            xs = [float(p[0]) for p in poly]
+            ys = [float(p[1]) for p in poly]
+            regions.append((int(fl["layer"]), str(fl.get("net") or ""),
+                            (min(xs), min(ys), max(xs), max(ys)), poly))
+    for pour in board.get("pours") or []:
+        ly = int(pour.get("layer") or 0)
+        net = str(pour.get("net") or "")
+        for ring in _iter_rings(pour.get("groups")):
+            xs = [p[0] for p in ring]
+            ys = [p[1] for p in ring]
+            regions.append((ly, net, (min(xs), min(ys), max(xs), max(ys)), ring))
+    return regions
+
+
+def _collinear_overlap(a: dict[str, Any], b: dict[str, Any], eps: float) -> float:
+    ax, ay = float(a["x1"]), float(a["y1"])
+    bx, by = float(a["x2"]), float(a["y2"])
+    vx, vy = bx - ax, by - ay
+    la = math.hypot(vx, vy)
+    if la < MIN_SEG_LEN_MM:
+        return 0.0
+    cx, cy = float(b["x1"]), float(b["y1"])
+    dx_, dy_ = float(b["x2"]), float(b["y2"])
+    wx, wy = dx_ - cx, dy_ - cy
+    lb = math.hypot(wx, wy)
+    if lb < MIN_SEG_LEN_MM:
+        return 0.0
+    if abs(vx * wy - vy * wx) / (la * lb) > 0.02:
+        return 0.0
+    if abs(vx * (cy - ay) - vy * (cx - ax)) / la > eps:
+        return 0.0
+    if abs(vx * (dy_ - ay) - vy * (dx_ - ax)) / la > eps:
+        return 0.0
+    ux, uy = vx / la, vy / la
+    t1 = (cx - ax) * ux + (cy - ay) * uy
+    t2 = (dx_ - ax) * ux + (dy_ - ay) * uy
+    return max(0.0, min(la, max(t1, t2)) - max(0.0, min(t1, t2)))
+
+
+def _rule_non_octilinear(lines: list[dict[str, Any]], th: dict[str, float]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    eps = th["snap_eps"]
+    for ln in lines:
+        x1, y1 = float(ln["x1"]), float(ln["y1"])
+        x2, y2 = float(ln["x2"]), float(ln["y2"])
+        dx, dy = abs(x2 - x1), abs(y2 - y1)
+        if math.hypot(dx, dy) < MIN_SEG_LEN_MM:
+            continue
+        if dx <= eps or dy <= eps or abs(dx - dy) <= eps:
+            continue
+        ang = math.degrees(math.atan2(dy, dx))
+        if ang > 90.0:
+            ang = 180.0 - ang
+        ly = int(ln["layer"])
+        out.append(_diag(
+            "GEOM-NON-OCTILINEAR", "ERROR", ly, ln.get("net"),
+            ((x1 + x2) * 0.5, (y1 + y2) * 0.5),
+            f"Trace runs at {ang:.1f}° on {_layer_label(ly)}; only 0/45/90° routing is permitted.",
+            "Snap the segment to the orthogonal/45° grid or replace the corner with a chamfer.",
+        ))
+    return out
+
+
+def _rule_narrow_trace(lines: list[dict[str, Any]], th: dict[str, float]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    warn_mm, err_mm = th["min_trace_warn"], th["min_trace_error"]
+    for ln in lines:
+        w = float(ln.get("w", 0.0))
+        if w >= warn_mm:
+            continue
+        sev = "ERROR" if w < err_mm else "WARN"
+        ly = int(ln["layer"])
+        out.append(_diag(
+            "GEOM-NARROW-TRACE", sev, ly, ln.get("net"),
+            ((float(ln["x1"]) + float(ln["x2"])) * 0.5, (float(ln["y1"]) + float(ln["y2"])) * 0.5),
+            f"Trace width {w:.3f} mm on {_layer_label(ly)} is below the JLC 6-layer 1 oz "
+            f"{'hard floor' if sev == 'ERROR' else 'recommended minimum'} "
+            f"({err_mm if sev == 'ERROR' else warn_mm:.3f} mm).",
+            f"Widen the trace to at least {warn_mm:.3f} mm, or request a thinner-copper process from the board house.",
+        ))
+    return out
+
+
+def _rule_same_net_overlap(lines: list[dict[str, Any]], th: dict[str, float]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    eps = th["snap_eps"]
+    cell = 2.0
+    buckets: dict[tuple[int, str, int, int], list[int]] = defaultdict(list)
+    for i, ln in enumerate(lines):
+        x0, x1 = sorted((float(ln["x1"]), float(ln["x2"])))
+        y0, y1 = sorted((float(ln["y1"]), float(ln["y2"])))
+        for cx, cy in _cells_for_bbox(x0, y0, x1, y1, cell):
+            buckets[(int(ln["layer"]), str(ln.get("net") or ""), cx, cy)].append(i)
+    seen: set[tuple[int, int]] = set()
+    for (ly, net, _cx, _cy), idxs in buckets.items():
+        if len(idxs) < 2:
+            continue
+        for a_i in range(len(idxs)):
+            for b_i in range(a_i + 1, len(idxs)):
+                i, j = idxs[a_i], idxs[b_i]
+                pair = (i, j) if i < j else (j, i)
+                if pair in seen:
+                    continue
+                seen.add(pair)
+                ov = _collinear_overlap(lines[i], lines[j], eps)
+                if ov <= th["same_net_overlap_min"]:
+                    continue
+                a = lines[i]
+                out.append(_diag(
+                    "TOPO-SAME-NET-OVERLAP", "WARN", ly, net,
+                    ((float(a["x1"]) + float(a["x2"])) * 0.5, (float(a["y1"]) + float(a["y2"])) * 0.5),
+                    f"Two {net or 'unassigned'} segments overlap collinearly by {ov:.3f} mm on {_layer_label(ly)}.",
+                    "Merge the duplicated copper into a single segment; overlapping traces mask real clearance violations.",
+                ))
+    return out
+
+
+def _rule_dangling_stub(board: dict[str, Any], th: dict[str, float]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    lines = board.get("lines") or []
+    pads = board.get("pads") or []
+    vias = board.get("vias") or []
+    regions = _copper_regions(board)
+    cell = 2.0
+
+    degree: dict[tuple[int, str, tuple[int, int]], int] = defaultdict(int)
+    owner: dict[tuple[int, str, tuple[int, int]], int] = {}
+    for i, ln in enumerate(lines):
+        for x, y in ((float(ln["x1"]), float(ln["y1"])), (float(ln["x2"]), float(ln["y2"]))):
+            key = (int(ln["layer"]), str(ln.get("net") or ""), _pt_key(x, y))
+            degree[key] += 1
+            owner.setdefault(key, i)
+
+    seg_grid: dict[tuple[int, str, int, int], list[int]] = defaultdict(list)
+    for i, ln in enumerate(lines):
+        x0, x1 = sorted((float(ln["x1"]), float(ln["x2"])))
+        y0, y1 = sorted((float(ln["y1"]), float(ln["y2"])))
+        for cx, cy in _cells_for_bbox(x0, y0, x1, y1, cell):
+            seg_grid[(int(ln["layer"]), str(ln.get("net") or ""), cx, cy)].append(i)
+
+    pad_grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for i, p in enumerate(pads):
+        r = max(float(p.get("w", 0.4)), float(p.get("h", 0.4))) * 0.5 + 0.15
+        for cx, cy in _cells_for_bbox(float(p["x"]) - r, float(p["y"]) - r,
+                                      float(p["x"]) + r, float(p["y"]) + r, cell):
+            pad_grid[(cx, cy)].append(i)
+
+    via_grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for i, v in enumerate(vias):
+        cx, cy = int(math.floor(float(v["x"]) / cell)), int(math.floor(float(v["y"]) / cell))
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                via_grid[(cx + dx, cy + dy)].append(i)
+
+    for (ly, net, key), n in degree.items():
+        if n != 1:
+            continue
+        x, y = key[0] * 0.01, key[1] * 0.01
+        gkey = (int(math.floor(x / cell)), int(math.floor(y / cell)))
+
+        pad_hit = False
+        for j in pad_grid.get(gkey, ()):
+            pad = pads[j]
+            pad_net = str(pad.get("net") or "")
+            # Foreign-net pads only anchor on exact copper contact (tol=0); the
+            # 0.08 mm tolerance must not silently "anchor" a stub on a wrong net.
+            if pad_net and pad_net != net:
+                if _pt_in_pad(x, y, ly, pad, tol=0.0):
+                    pad_hit = True
+                    break
+            elif _pt_in_pad(x, y, ly, pad):
+                pad_hit = True
+                break
+        if pad_hit:
+            continue
+
+        via_hit = False
+        for j in via_grid.get(gkey, ()):
+            via = vias[j]
+            via_net = str(via.get("net") or "")
+            reach = float(via.get("d", 0.4)) * 0.5
+            if not (via_net and via_net != net):
+                reach += 0.08
+            if math.hypot(x - float(via["x"]), y - float(via["y"])) <= reach:
+                via_hit = True
+                break
+        if via_hit:
+            continue
+        if any(r_ly == ly and r_net == net and bx0 <= x <= bx1 and by0 <= y <= by1
+               and _pt_in_poly(x, y, poly)
+               for r_ly, r_net, (bx0, by0, bx1, by1), poly in regions):
+            continue
+
+        anchored = False
+        for j in seg_grid.get((ly, net, gkey[0], gkey[1]), ()):
+            if j == owner.get((ly, net, key)):
+                continue
+            ln = lines[j]
+            if _dist_pt_seg(x, y, float(ln["x1"]), float(ln["y1"]),
+                            float(ln["x2"]), float(ln["y2"])) <= float(ln.get("w", 0.0)) * 0.5 + 0.02:
+                anchored = True
+                break
+        if anchored:
+            continue
+
+        out.append(_diag(
+            "TOPO-DANGLING-STUB", "WARN", ly, net, (x, y),
+            f"Trace endpoint at ({x:.3f}, {y:.3f}) on {_layer_label(ly)} touches no pad, via, "
+            f"copper area or same-net trace (G43 dangling stub).",
+            "Delete the dead-end segment or connect it to the intended net; stubs act as antennas and etch traps.",
+        ))
+    return out
+
+
+def _rule_via_annular_wall(board: dict[str, Any], th: dict[str, float]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    vias = board.get("vias") or []
+    for v in vias:
+        d = float(v.get("d", 0.0))
+        hole = float(v.get("hole", 0.0))
+        if hole <= 0.0:
+            continue
+        annular = (d - hole) * 0.5
+        if annular < th["via_annular_min"]:
+            out.append(_diag(
+                "GEOM-VIA-ANNULAR-WALL", "ERROR", "MULTI", v.get("net"),
+                (float(v["x"]), float(v["y"])),
+                f"Via annular ring {annular:.3f} mm is below the JLC 6-layer minimum "
+                f"({th['via_annular_min']:.3f} mm).",
+                "Increase the via diameter or reduce the drill size to restore the annular ring.",
+            ))
+
+    cell = 2.0
+    grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for i, v in enumerate(vias):
+        grid[(int(math.floor(float(v["x"]) / cell)), int(math.floor(float(v["y"]) / cell)))].append(i)
+    for i, v in enumerate(vias):
+        cx, cy = int(math.floor(float(v["x"]) / cell)), int(math.floor(float(v["y"]) / cell))
+        for gx in (cx - 1, cx, cx + 1):
+            for gy in (cy - 1, cy, cy + 1):
+                for j in grid.get((gx, gy), ()):
+                    if j <= i:
+                        continue
+                    w = vias[j]
+                    gap = (math.hypot(float(v["x"]) - float(w["x"]), float(v["y"]) - float(w["y"]))
+                           - (float(v.get("hole", 0.0)) + float(w.get("hole", 0.0))) * 0.5)
+                    if gap >= th["via_wall_min"]:
+                        continue
+                    out.append(_diag(
+                        "GEOM-VIA-ANNULAR-WALL", "ERROR", "MULTI", v.get("net"),
+                        ((float(v["x"]) + float(w["x"])) * 0.5, (float(v["y"]) + float(w["y"])) * 0.5),
+                        f"Via hole-wall gap {gap:.3f} mm is below the JLC 6-layer minimum "
+                        f"({th['via_wall_min']:.3f} mm).",
+                        "Move the vias apart or reduce the drill size; insufficient wall clearance causes drill breakout.",
+                    ))
+    return out
+
+
+def _rule_edge_clearance(board: dict[str, Any], th: dict[str, float]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    outline = board.get("outline") or []
+    if len(outline) < 3:
+        return out
+    pts = [(float(p[0]), float(p[1])) for p in outline]
+    edges: list[tuple[tuple[float, float], tuple[float, float]]] = [
+        (pts[i], pts[i + 1]) for i in range(len(pts) - 1)
+    ]
+    if pts[0] != pts[-1]:
+        edges.append((pts[-1], pts[0]))
+
+    cell = 2.0
+    edge_grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for ei, (a, b) in enumerate(edges):
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        steps = max(1, int(length / (cell * 0.5)))
+        for s in range(steps + 1):
+            t = s / steps
+            x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+            edge_grid[(int(math.floor(x / cell)), int(math.floor(y / cell)))].append(ei)
+
+    limit = th["board_edge_min"]
+
+    def candidates(x0: float, y0: float, x1: float, y1: float, pad: float) -> set[int]:
+        found: set[int] = set()
+        for cx, cy in _cells_for_bbox(x0 - pad, y0 - pad, x1 + pad, y1 + pad, cell):
+            found.update(edge_grid.get((cx, cy), ()))
+        return found
+
+    for ln in board.get("lines") or []:
+        x1, y1 = float(ln["x1"]), float(ln["y1"])
+        x2, y2 = float(ln["x2"]), float(ln["y2"])
+        half = float(ln.get("w", 0.0)) * 0.5
+        cand = candidates(min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2), half + limit)
+        best, best_xy = limit, None
+        for ei in cand:
+            a, b = edges[ei]
+            d = _dist_seg_seg((x1, y1), (x2, y2), a, b) - half
+            if d < best:
+                best = d
+                mx, my = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5
+                best_xy = _closest_on_seg(mx, my, x1, y1, x2, y2)
+        if best_xy is not None:
+            ly = int(ln["layer"])
+            out.append(_diag(
+                "GEOM-EDGE-CLEARANCE", "ERROR", ly, ln.get("net"), best_xy,
+                f"Copper-to-board-edge clearance {best:.3f} mm is below the JLC 6-layer minimum "
+                f"({limit:.3f} mm).",
+                "Pull the trace inward or add a board-edge keep-out; tight edges cause routing/ V-cut damage.",
+            ))
+
+    for v in board.get("vias") or []:
+        vx, vy, half = float(v["x"]), float(v["y"]), float(v.get("d", 0.0)) * 0.5
+        cand = candidates(vx, vy, vx, vy, half + limit)
+        best = limit
+        for ei in cand:
+            a, b = edges[ei]
+            best = min(best, _dist_pt_seg(vx, vy, a[0], a[1], b[0], b[1]) - half)
+        if best < limit:
+            out.append(_diag(
+                "GEOM-EDGE-CLEARANCE", "ERROR", "MULTI", v.get("net"), (vx, vy),
+                f"Via-to-board-edge clearance {best:.3f} mm is below the JLC 6-layer minimum ({limit:.3f} mm).",
+                "Move the via inward; vias too close to the outline risk drill breakout and V-cut damage.",
+            ))
+
+    for p in board.get("pads") or []:
+        px, py = float(p["x"]), float(p["y"])
+        w, h = float(p.get("w", 0.0)), float(p.get("h", 0.0))
+        poly = p.get("poly")
+        if poly and len(poly) >= 3:
+            xs = [float(q[0]) for q in poly]
+            ys = [float(q[1]) for q in poly]
+            hx = max(abs(min(xs) - px), abs(max(xs) - px))
+            hy = max(abs(min(ys) - py), abs(max(ys) - py))
+        else:
+            rot = math.radians(float(p.get("rot", 0.0)))
+            cos_r, sin_r = abs(math.cos(rot)), abs(math.sin(rot))
+            hx = w * 0.5 * cos_r + h * 0.5 * sin_r
+            hy = w * 0.5 * sin_r + h * 0.5 * cos_r
+        cand = candidates(px - hx, py - hy, px + hx, py + hy, limit)
+        best = limit
+        for ei in cand:
+            a, b = edges[ei]
+            best = min(best, _pad_seg_dist(p, a, b))
+        if best < limit:
+            out.append(_diag(
+                "GEOM-EDGE-CLEARANCE", "ERROR", int(p.get("layer", 1)), p.get("net"), (px, py),
+                f"Pad-to-board-edge clearance {best:.3f} mm is below the JLC 6-layer minimum ({limit:.3f} mm).",
+                "Shift the component inward; pads at the outline are damaged by V-cut and may short to the edge.",
+            ))
+    return out
+
+
+def _rule_via_in_pad(board: dict[str, Any], th: dict[str, float]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    vias = board.get("vias") or []
+    pads = board.get("pads") or []
+    cell = 2.0
+    pad_grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for i, p in enumerate(pads):
+        r = max(float(p.get("w", 0.4)), float(p.get("h", 0.4))) * 0.5 + 0.1
+        for cx, cy in _cells_for_bbox(float(p["x"]) - r, float(p["y"]) - r,
+                                      float(p["x"]) + r, float(p["y"]) + r, cell):
+            pad_grid[(cx, cy)].append(i)
+
+    for v in vias:
+        vx, vy = float(v["x"]), float(v["y"])
+        gkey = (int(math.floor(vx / cell)), int(math.floor(vy / cell)))
+        for j in pad_grid.get(gkey, ()):
+            p = pads[j]
+            if float(p.get("hole", 0.0)) > 0.0:
+                continue
+            w, h = float(p.get("w", 0.0)), float(p.get("h", 0.0))
+            if min(w, h) > 0.60 or w * h >= 1.80:
+                continue
+            if not _pt_in_pad_any(vx, vy, p):
+                continue
+            out.append(_diag(
+                "GEOM-VIA-IN-PAD", "ERROR", int(p.get("layer", 1)), p.get("net"), (vx, vy),
+                f"Via placed inside fine-pitch pad {p.get('ref', '?')}.{p.get('num', '?')} "
+                f"({w:.2f}x{h:.2f} mm) violates the R1 via-in-pad ban.",
+                "Move the via outside the pad and fan out normally; via-in-pad on 0402 / fine-pitch pads "
+                "causes wicking and voids. If via-in-pad is unavoidable, specify VIPPO resin-filled and "
+                "capped vias at the board house.",
+            ))
+            break
+    return out
+
+
+def check_manufacturing_geometry(
+    board: dict[str, Any],
+    thresholds: dict[str, float] | None = None,
+) -> list[dict[str, Any]]:
+    """Run deterministic manufacturing / DFM rules (P0 rule pack).
+
+    All thresholds are millimetres and default to the JLC 6-layer 1 oz baseline
+    in ``DEFAULT_RULE_THRESHOLDS``. Override per call for a different board house.
+    """
+    th = {**DEFAULT_RULE_THRESHOLDS, **(thresholds or {})}
+    lines = board.get("lines") or []
+    diagnostics: list[dict[str, Any]] = []
+    diagnostics.extend(_rule_non_octilinear(lines, th))
+    diagnostics.extend(_rule_narrow_trace(lines, th))
+    diagnostics.extend(_rule_same_net_overlap(lines, th))
+    diagnostics.extend(_rule_dangling_stub(board, th))
+    diagnostics.extend(_rule_via_annular_wall(board, th))
+    diagnostics.extend(_rule_edge_clearance(board, th))
+    diagnostics.extend(_rule_via_in_pad(board, th))
+    return diagnostics
+
+
 def run_board_audit(
     project_path: str | Path,
     allow_diffs: set[str] | None = None,
     max_depth: int = 6,
+    thresholds: dict[str, float] | None = None,
 ) -> dict[str, Any]:
-    """Run unified deterministic offline audit (geometry + 6-hop isomorphism)."""
+    """Run unified deterministic offline audit (geometry + DFM + 6-hop isomorphism)."""
+    t_start = time.perf_counter()
     board = extract_from_path(project_path)
     geom_diags = check_trace_geometry(board)
+    mfg_diags = check_manufacturing_geometry(board, thresholds)
     iso = verify_board_isomorphism(board, allow_diffs=allow_diffs, max_depth=max_depth)
 
     iso_diags: list[dict[str, Any]] = []
@@ -226,9 +826,12 @@ def run_board_audit(
             }
         )
 
-    all_diags = geom_diags + iso_diags
+    all_diags = geom_diags + mfg_diags + iso_diags
     errors = [d for d in all_diags if d["severity"] == "ERROR"]
     warnings = [d for d in all_diags if d["severity"] == "WARN"]
+
+    def _n(rule_id: str) -> int:
+        return sum(1 for d in all_diags if d["rule_id"] == rule_id)
 
     return {
         "schema_version": "1.0",
@@ -249,6 +852,18 @@ def run_board_audit(
             "iso_pins_audited": iso["totalPins"],
             "iso_pins_identical": iso["identicalPins"],
             "iso_pins_waived": len(iso["waived"]),
+            "non_octilinear": _n("GEOM-NON-OCTILINEAR"),
+            "narrow_trace": _n("GEOM-NARROW-TRACE"),
+            "same_net_overlaps": _n("TOPO-SAME-NET-OVERLAP"),
+            "dangling_stubs": _n("TOPO-DANGLING-STUB"),
+            "via_annular_wall": _n("GEOM-VIA-ANNULAR-WALL"),
+            "edge_clearance": _n("GEOM-EDGE-CLEARANCE"),
+            "via_in_pad": _n("GEOM-VIA-IN-PAD"),
+            "elapsed_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+            "thresholds": {
+                k: round(v, 4)
+                for k, v in {**DEFAULT_RULE_THRESHOLDS, **(thresholds or {})}.items()
+            },
         },
         "diagnostics": all_diags,
     }

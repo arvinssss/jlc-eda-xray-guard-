@@ -6,21 +6,83 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = REPO_ROOT / "src"
+TOOLS_DIR = REPO_ROOT / "tools"
 EXAMPLES = REPO_ROOT / "examples"
 
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
 
 from jlc_xray_guard.bundler import build_offline_html  # noqa: E402
 from jlc_xray_guard.epcb_parser import extract_from_path  # noqa: E402
 from jlc_xray_guard.isomorphism import verify_isomorphism  # noqa: E402
 from jlc_xray_guard.lceda_bridge import run_headless_drc  # noqa: E402
-from jlc_xray_guard.rules_gate import run_board_audit  # noqa: E402
+from jlc_xray_guard.rules_gate import (  # noqa: E402
+    DEFAULT_RULE_THRESHOLDS,
+    check_manufacturing_geometry,
+    run_board_audit,
+)
+from generate_faulty_fixture import generate_faulty_demo  # noqa: E402
+
+P0_RULE_IDS = frozenset({
+    "GEOM-NON-OCTILINEAR",
+    "GEOM-NARROW-TRACE",
+    "TOPO-SAME-NET-OVERLAP",
+    "TOPO-DANGLING-STUB",
+    "GEOM-VIA-ANNULAR-WALL",
+    "GEOM-EDGE-CLEARANCE",
+    "GEOM-VIA-IN-PAD",
+})
+
+
+def _diag_keys(res: dict) -> frozenset[tuple[str, str, float, float]]:
+    return frozenset(
+        (d["rule_id"], d["layer"], round(d["xy_mm"][0], 2), round(d["xy_mm"][1], 2))
+        for d in res["diagnostics"]
+    )
+
+
+def _synthetic_board(lines=(), vias=(), pads=(), outline=None) -> dict:
+    return {
+        "meta": {
+            "title": "synthetic",
+            "widthMm": 20.0,
+            "heightMm": 20.0,
+            "layers": [{"id": 1, "code": "L1", "name": "Top"}],
+            "stats": {"components": 0, "pads": len(pads), "nets": 1, "lines": len(lines), "vias": len(vias)},
+        },
+        "outline": outline if outline is not None else [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]],
+        "lines": list(lines),
+        "vias": list(vias),
+        "pads": list(pads),
+        "fills": [],
+        "pours": [],
+        "nets": {},
+    }
+
+
+def _line(net, x1, y1, x2, y2, w=0.25, layer=1) -> dict:
+    return {"net": net, "layer": layer, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "w": w}
+
+
+def _via(net, x, y, d=0.60, hole=0.30) -> dict:
+    return {"net": net, "x": x, "y": y, "d": d, "hole": hole}
+
+
+def _pad(net, x, y, w=0.50, h=0.50, ref="R1", num="1", layer=1, rot=0.0) -> dict:
+    return {"ref": ref, "num": num, "net": net, "layer": layer, "x": x, "y": y,
+            "w": w, "h": h, "hole": 0.0, "poly": [], "rot": rot}
+
+
+def _rules_of(diags: list[dict]) -> list[str]:
+    return [d["rule_id"] for d in diags]
 
 
 def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -151,6 +213,155 @@ class TestJlcXrayGuard(unittest.TestCase):
         # Mechanical guardrail catches microSD on undersized 20x20 board
         mech_fail = jxg.plan_flight_controller({"size_mm": [24.0, 24.0], "storage": "SD_ONLY"})
         self.assertFalse(mech_fail["pass"])
+
+
+    # ------------------------------------------------------------------
+    # P0 manufacturing / DFM rule pack
+    # ------------------------------------------------------------------
+    def test_p0_s1_non_octilinear_segment(self) -> None:
+        b = _synthetic_board(lines=[_line("N", 2, 2, 12, 7)])
+        diags = check_manufacturing_geometry(b)
+        self.assertEqual(_rules_of(diags).count("GEOM-NON-OCTILINEAR"), 1)
+        self.assertEqual(diags[0]["severity"], "ERROR")
+
+    def test_p0_s2_same_net_collinear_overlap(self) -> None:
+        b = _synthetic_board(lines=[
+            _line("N", 2, 2, 12, 2),
+            _line("N", 7, 2, 17, 2),
+        ])
+        diags = check_manufacturing_geometry(b)
+        self.assertEqual(_rules_of(diags).count("TOPO-SAME-NET-OVERLAP"), 1)
+
+    def test_p0_s3_dangling_stub(self) -> None:
+        b = _synthetic_board(
+            pads=[_pad("N", 2, 2)],
+            lines=[_line("N", 2, 2, 12, 2)],
+        )
+        diags = check_manufacturing_geometry(b)
+        stubs = [d for d in diags if d["rule_id"] == "TOPO-DANGLING-STUB"]
+        self.assertEqual(len(stubs), 1)
+        self.assertEqual(stubs[0]["xy_mm"], [12.0, 2.0])
+
+    def test_p0_s4_narrow_trace(self) -> None:
+        b = _synthetic_board(
+            pads=[_pad("N", 2, 2)],
+            lines=[_line("N", 2, 2, 12, 2, w=0.080)],
+        )
+        diags = [d for d in check_manufacturing_geometry(b) if d["rule_id"] == "GEOM-NARROW-TRACE"]
+        self.assertEqual(len(diags), 1)
+        self.assertEqual(diags[0]["severity"], "ERROR")
+
+    def test_p0_s5_via_annular_ring(self) -> None:
+        b = _synthetic_board(vias=[_via("N", 10, 10, d=0.50, hole=0.40)])
+        diags = [d for d in check_manufacturing_geometry(b) if d["rule_id"] == "GEOM-VIA-ANNULAR-WALL"]
+        self.assertEqual(len(diags), 1)
+
+    def test_p0_s6_via_hole_wall_gap(self) -> None:
+        b = _synthetic_board(vias=[
+            _via("N", 10, 10, d=0.60, hole=0.40),
+            _via("N", 10.5, 10, d=0.60, hole=0.40),
+        ])
+        diags = [d for d in check_manufacturing_geometry(b) if d["rule_id"] == "GEOM-VIA-ANNULAR-WALL"]
+        self.assertEqual(len(diags), 1)
+
+    def test_p0_s7_board_edge_clearance(self) -> None:
+        b = _synthetic_board(lines=[_line("N", 0.2, 5, 0.2, 15, w=0.10)])
+        diags = [d for d in check_manufacturing_geometry(b) if d["rule_id"] == "GEOM-EDGE-CLEARANCE"]
+        self.assertEqual(len(diags), 1)
+
+    def test_p0_s8_via_in_fine_pitch_pad(self) -> None:
+        b = _synthetic_board(
+            pads=[_pad("N", 10, 10, w=0.50, h=0.50)],
+            vias=[_via("N", 10, 10, d=0.32, hole=0.15)],
+        )
+        diags = [d for d in check_manufacturing_geometry(b) if d["rule_id"] == "GEOM-VIA-IN-PAD"]
+        self.assertEqual(len(diags), 1)
+
+    def test_p0_regression_seg_endpoint_near_edge(self) -> None:
+        # Regression for _dist_seg_seg: the *endpoint q* is 0.15 mm from the top edge,
+        # so only the q -> rs term can catch it (p -> rs alone reports 14.85 mm).
+        b = _synthetic_board(lines=[_line("N", 10, 5, 10, 19.85, w=0.10)])
+        diags = [d for d in check_manufacturing_geometry(b) if d["rule_id"] == "GEOM-EDGE-CLEARANCE"]
+        self.assertEqual(len(diags), 1)
+        self.assertAlmostEqual(diags[0]["xy_mm"][1], 19.85, places=2)
+
+    def test_p0_regression_rotated_pad(self) -> None:
+        # 0.50 x 1.50 pad rotated 90 deg occupies x in [9.25, 10.75], y in [9.75, 10.25].
+        # A via at (10.60, 10.00) is inside the rotated pad but outside the unrotated bbox.
+        via_board = _synthetic_board(
+            pads=[_pad("N", 10, 10, w=0.50, h=1.50, rot=90.0)],
+            vias=[_via("N", 10.60, 10.0, d=0.30, hole=0.15)],
+        )
+        via_diags = [d for d in check_manufacturing_geometry(via_board) if d["rule_id"] == "GEOM-VIA-IN-PAD"]
+        self.assertEqual(len(via_diags), 1)
+
+        # Same pad at x=0.80 touches the left edge (0.05 mm) only when rotation is honoured.
+        edge_board = _synthetic_board(pads=[_pad("N", 0.80, 10, w=0.50, h=1.50, rot=90.0)])
+        edge_diags = [d for d in check_manufacturing_geometry(edge_board) if d["rule_id"] == "GEOM-EDGE-CLEARANCE"]
+        self.assertEqual(len(edge_diags), 1)
+
+    def test_p0_s9_golden_diagnostic_set_unchanged(self) -> None:
+        # Baseline captured before the P0 rule pack landed (commit 78bde5b):
+        # esc_4in1_6layer_65x65 and buck_40v3a_module both produced ZERO diagnostics.
+        golden = run_board_audit(EXAMPLES / "esc_4in1_6layer_65x65", allow_diffs={"U_M*.9"})
+        self.assertTrue(golden["pass"])
+        self.assertEqual(_diag_keys(golden), frozenset())
+
+        buck = run_board_audit(EXAMPLES / "buck_40v3a_module")
+        self.assertTrue(buck["pass"])
+        self.assertEqual(_diag_keys(buck), frozenset())
+
+    def test_p0_legacy_board_recall(self) -> None:
+        res = run_board_audit(EXAMPLES / "esc_single_40x40")
+        s = res["summary"]
+        self.assertFalse(res["pass"])
+        # Real legacy board recall: 83 sub-0.127 mm traces measured on this fixture.
+        self.assertEqual(s["narrow_trace"], 83)
+        self.assertGreaterEqual(s["non_octilinear"], 100)
+        self.assertEqual(s["dangling_stubs"], 4)
+        self.assertEqual(s["edge_clearance"], 0)
+        self.assertEqual(s["same_net_overlaps"], 0)
+
+    def test_p0_fault_generator_recall(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "fault_demo"
+            generate_faulty_demo(EXAMPLES / "esc_4in1_6layer_65x65", out)
+            res = run_board_audit(out, allow_diffs={"U_M*.9"})
+        ids = {d["rule_id"] for d in res["diagnostics"]}
+        self.assertTrue(P0_RULE_IDS.issubset(ids), f"missing: {sorted(P0_RULE_IDS - ids)}")
+        self.assertIn("GEOM-ORTHO-90", ids)
+        self.assertIn("ISO-6HOP", ids)
+
+    def test_p0_threshold_override_is_honoured(self) -> None:
+        default = run_board_audit(EXAMPLES / "esc_4in1_6layer_65x65", allow_diffs={"U_M*.9"})
+        self.assertEqual(default["summary"]["via_annular_wall"], 0)
+
+        strict = run_board_audit(
+            EXAMPLES / "esc_4in1_6layer_65x65",
+            allow_diffs={"U_M*.9"},
+            thresholds={"via_annular_min": 0.090},
+        )
+        self.assertGreater(strict["summary"]["via_annular_wall"], 0)
+        self.assertEqual(strict["summary"]["thresholds"]["via_annular_min"], 0.09)
+
+    def test_p0_cli_threshold_override_is_honoured(self) -> None:
+        p = _run_cli(
+            "audit", str(EXAMPLES / "esc_4in1_6layer_65x65"),
+            "--allow-diff", "U_M*.9", "--via-annular", "0.09", "--json",
+        )
+        self.assertEqual(p.returncode, 2, p.stderr)
+        data = json.loads(p.stdout)
+        self.assertGreater(data["summary"]["via_annular_wall"], 0)
+        self.assertEqual(data["summary"]["thresholds"]["via_annular_min"], 0.09)
+
+    def test_p0_audit_within_500ms(self) -> None:
+        run_board_audit(EXAMPLES / "esc_4in1_6layer_65x65", allow_diffs={"U_M*.9"})  # warm-up
+        start = time.perf_counter()
+        res = run_board_audit(EXAMPLES / "esc_4in1_6layer_65x65", allow_diffs={"U_M*.9"})
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        self.assertLess(elapsed_ms, 500.0, f"full-board audit took {elapsed_ms:.1f} ms")
+        self.assertLess(res["summary"]["elapsed_ms"], 500.0)
+        self.assertGreater(res["summary"]["elapsed_ms"], 0.0)
 
 
 if __name__ == "__main__":

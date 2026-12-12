@@ -15,7 +15,14 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import sys
 from pathlib import Path
+
+_SRC = Path(__file__).resolve().parent.parent / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from jlc_xray_guard.epcb_parser import extract_from_path  # noqa: E402
 
 
 def generate_faulty_demo(src_dir: Path, dst_dir: Path) -> dict[str, object]:
@@ -108,12 +115,102 @@ def generate_faulty_demo(src_dir: Path, dst_dir: Path) -> dict[str, object]:
     out_lines.append(f"{json.dumps(seg1_h, separators=(',', ':'))}||{json.dumps(seg1_b, separators=(',', ':'))}|")
     out_lines.append(f"{json.dumps(seg2_h, separators=(',', ':'))}||{json.dumps(seg2_b, separators=(',', ':'))}|")
 
+    # ------------------------------------------------------------------
+    # Faults C..I: one deterministic sample per P0 manufacturing rule.
+    # All injected geometry uses the isolated net `FAULT_DEMO` so it cannot
+    # corrupt the reference board's real nets or the 6-hop isomorphism gate.
+    # ------------------------------------------------------------------
+    board = extract_from_path(src_dir)
+    xs = [float(p[0]) for p in board["outline"]]
+    ys = [float(p[1]) for p in board["outline"]]
+    min_x, max_x, min_y, max_y = min(xs), max(xs), min(ys), max(ys)
+    mm_per_mil = 0.0254
+    ticket = max_ticket + 100
+    injected: list[dict[str, object]] = []
+
+    def add_line(fid: str, net: str, x1: float, y1: float, x2: float, y2: float, width_mm: float) -> None:
+        nonlocal ticket
+        ticket += 1
+        head = {"type": "LINE", "ticket": ticket, "id": fid}
+        body = {
+            "partitionId": "", "groupId": 0, "layerId": 1, "netName": net,
+            "startX": round(x1 / mm_per_mil, 4), "startY": round(y1 / mm_per_mil, 4),
+            "endX": round(x2 / mm_per_mil, 4), "endY": round(y2 / mm_per_mil, 4),
+            "width": round(width_mm / mm_per_mil, 4), "lineType": 0, "locked": False,
+        }
+        out_lines.append(f"{json.dumps(head, separators=(',', ':'))}||{json.dumps(body, separators=(',', ':'))}|")
+
+    def add_via(fid: str, net: str, x: float, y: float, d_mm: float, hole_mm: float) -> None:
+        nonlocal ticket
+        ticket += 1
+        head = {"type": "VIA", "ticket": ticket, "id": fid}
+        body = {
+            "netName": net,
+            "centerX": round(x / mm_per_mil, 4), "centerY": round(y / mm_per_mil, 4),
+            "viaDiameter": round(d_mm / mm_per_mil, 4), "holeDiameter": round(hole_mm / mm_per_mil, 4),
+        }
+        out_lines.append(f"{json.dumps(head, separators=(',', ':'))}||{json.dumps(body, separators=(',', ':'))}|")
+
+    bx, by = min_x + 2.0, min_y + 2.0
+
+    # C: narrow trace (0.0762 mm < 0.090 mm hard floor)
+    add_line("fault_narrow_trace", "FAULT_DEMO", bx, by, bx + 4.0, by, 0.0762)
+    injected.append({"id": "GEOM-NARROW-TRACE", "detail": "0.0762 mm trace on L1"})
+
+    # D: non-octilinear segment (dx=4, dy=3 -> 36.87 deg)
+    add_line("fault_non_octilinear", "FAULT_DEMO", bx, by + 3.0, bx + 4.0, by + 6.0, 0.254)
+    injected.append({"id": "GEOM-NON-OCTILINEAR", "detail": "36.87 deg trace on L1"})
+
+    # E: same-net collinear overlap (3 mm shared span)
+    add_line("fault_overlap_a", "FAULT_DEMO", bx, by + 9.0, bx + 4.0, by + 9.0, 0.254)
+    add_line("fault_overlap_b", "FAULT_DEMO", bx + 3.0, by + 9.0, bx + 7.0, by + 9.0, 0.254)
+    injected.append({"id": "TOPO-SAME-NET-OVERLAP", "detail": "3 mm collinear overlap on FAULT_DEMO"})
+
+    # F: dangling stub (both ends floating, G43)
+    add_line("fault_dangling_stub", "FAULT_DEMO", bx, by + 12.0, bx + 4.0, by + 12.0, 0.254)
+    injected.append({"id": "TOPO-DANGLING-STUB", "detail": "floating 4 mm segment on L1"})
+
+    # G: insufficient annular ring (0.508 dia / 0.4572 drill -> 0.0254 mm ring)
+    add_via("fault_via_annular", "FAULT_DEMO", bx + 9.0, by, 0.508, 0.4572)
+    injected.append({"id": "GEOM-VIA-ANNULAR-WALL", "detail": "0.0254 mm annular ring"})
+
+    # H: insufficient hole-wall gap (0.5 mm pitch, 0.254 mm holes -> 0.246 mm wall)
+    add_via("fault_via_wall_a", "FAULT_DEMO", bx + 9.0, by + 3.0, 0.45, 0.254)
+    add_via("fault_via_wall_b", "FAULT_DEMO", bx + 9.0, by + 3.5, 0.45, 0.254)
+    injected.append({"id": "GEOM-VIA-ANNULAR-WALL", "detail": "0.246 mm hole-wall gap"})
+
+    # I: copper-to-board-edge clearance (0.15 mm centreline offset, 0.1524 mm width)
+    add_line("fault_edge_clearance", "FAULT_DEMO",
+             min_x + 0.15, by + 16.0, min_x + 0.15, by + 18.0, 0.1524)
+    injected.append({"id": "GEOM-EDGE-CLEARANCE", "detail": "0.074 mm copper-to-edge on L1"})
+
+    # J: via inside a fine-pitch pad (R1 ban)
+    pad_target = next(
+        (
+            p for p in board["pads"]
+            if float(p.get("hole", 0.0)) == 0.0
+            and 0.0 < min(float(p.get("w", 0.0)), float(p.get("h", 0.0))) <= 0.60
+            and float(p.get("w", 0.0)) * float(p.get("h", 0.0)) < 1.80
+            and p.get("net")
+        ),
+        None,
+    )
+    if pad_target is not None:
+        add_via("fault_via_in_pad", str(pad_target.get("net")),
+                float(pad_target["x"]), float(pad_target["y"]), 0.3048, 0.1524)
+        injected.append({
+            "id": "GEOM-VIA-IN-PAD",
+            "detail": f"via inside {pad_target.get('ref')}.{pad_target.get('num')} "
+                      f"({float(pad_target['w']):.2f}x{float(pad_target['h']):.2f} mm)",
+        })
+
     pcb_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
     return {
         "output": str(dst_dir),
         "injected_faults": [
             {"id": "ISO-6HOP", "target": "R_GH2U.2", "detail": "Miswired net M2_GH_U -> GND on CH2"},
             {"id": "GEOM-ORTHO-90", "net": "M2_GH_U", "layer": "L1", "corner_mm": [round(x1 * 0.0254, 3), round(y1 * 0.0254, 3)]},
+            *injected,
         ],
     }
 

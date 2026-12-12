@@ -24,7 +24,27 @@ from .studio_server import serve_studio
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
-    res = run_board_audit(args.project, allow_diffs=set(args.allow_diff), max_depth=args.depth)
+    # CLI flag name -> rules_gate threshold key
+    threshold_map = {
+        "min_trace_warn": "min_trace_warn",
+        "min_trace_error": "min_trace_error",
+        "via_annular": "via_annular_min",
+        "via_wall": "via_wall_min",
+        "edge_clearance": "board_edge_min",
+        "same_net_overlap": "same_net_overlap_min",
+        "snap_eps": "snap_eps",
+    }
+    thresholds = {
+        key: getattr(args, flag)
+        for flag, key in threshold_map.items()
+        if getattr(args, flag) is not None
+    }
+    res = run_board_audit(
+        args.project,
+        allow_diffs=set(args.allow_diff),
+        max_depth=args.depth,
+        thresholds=thresholds or None,
+    )
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
@@ -39,6 +59,12 @@ def _cmd_audit(args: argparse.Namespace) -> int:
             f"  Errors: {s['errors']} (90-deg={s['ortho_90_errors']}, iso-fatal={s['iso_fatal_errors']}) | "
             f"Warnings: {s['warnings']} | Iso groups: {s['iso_groups']} ({s['iso_pins_identical']}/{s['iso_pins_audited']} pins identical, {s['iso_pins_waived']} waived)"
         )
+        print(
+            f"  DFM: non-octilinear={s['non_octilinear']} narrow-trace={s['narrow_trace']} "
+            f"same-net-overlap={s['same_net_overlaps']} dangling={s['dangling_stubs']} "
+            f"via-annular-wall={s['via_annular_wall']} edge={s['edge_clearance']} via-in-pad={s['via_in_pad']}"
+        )
+        print(f"  Elapsed: {s['elapsed_ms']:.0f} ms (parse + geometry + DFM + 6-hop, in-process)")
         for d in res["diagnostics"][:25]:
             print(f"  [{d['severity']}] {d['rule_id']} @ {d['xy_mm']} | {d['reason']}")
         if len(res["diagnostics"]) > 25:
@@ -170,6 +196,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_aud.add_argument("project", help="Path to .eprj3 folder, .eprj3 file, .epcb2, or .epro2")
     p_aud.add_argument("--allow-diff", action="append", default=[], help="Intentional shared-pin allowlist (e.g. U_M*.9)")
     p_aud.add_argument("--depth", type=int, default=6, help="Max passive traversal depth (default 6)")
+    p_aud.add_argument("--min-trace-warn", type=float, default=None, help="Override narrow-trace WARN threshold in mm (default 0.127)")
+    p_aud.add_argument("--min-trace-error", type=float, default=None, help="Override narrow-trace ERROR threshold in mm (default 0.090)")
+    p_aud.add_argument("--via-annular", type=float, default=None, help="Override minimum via annular ring in mm (default 0.075)")
+    p_aud.add_argument("--via-wall", type=float, default=None, help="Override minimum via hole-wall gap in mm (default 0.300)")
+    p_aud.add_argument("--edge-clearance", type=float, default=None, help="Override minimum copper-to-board-edge clearance in mm (default 0.300)")
+    p_aud.add_argument("--same-net-overlap", type=float, default=None, help="Override same-net collinear overlap threshold in mm (default 0.020)")
+    p_aud.add_argument("--snap-eps", type=float, default=None, help="Override geometry snapping tolerance in mm (default 0.005)")
     p_aud.add_argument("--json", action="store_true", help="Output machine-readable Diagnostic JSON")
     p_aud.set_defaults(func=_cmd_audit)
 
