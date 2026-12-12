@@ -132,14 +132,92 @@ class _ExtractedBoardCtx:
             })
 
 
+def auto_detect_plane_nets(board: dict[str, Any]) -> tuple[str, str]:
+    """Infer primary ground and power plane net names for arbitrary PCB designs.
+
+    Works across power supplies (PGND / VIN_48V / VOUT), MCU boards (GND / +3V3 / VCC),
+    BMS packs, industrial boards, and motor drivers without hardcoding any project names.
+    """
+    from collections import Counter
+
+    fanout: Counter[str] = Counter()
+    for p in board.get("pads") or []:
+        n = str(p.get("net") or "").strip()
+        if n:
+            fanout[n] += 1
+    for v in board.get("vias") or []:
+        n = str(v.get("net") or "").strip()
+        if n:
+            fanout[n] += 1
+
+    pours = board.get("pours") or []
+    fills = [f for f in (board.get("fills") or []) if not f.get("isMask")]
+    all_pour_items = list(pours) + list(fills)
+
+    def _is_gnd(name: str) -> bool:
+        u = name.upper()
+        return u in {"GND", "PGND", "AGND", "DGND", "VSS", "GNDA", "GNDD", "GND_PWR"} or "GND" in u or u.endswith("VSS")
+
+    def _is_pwr(name: str) -> bool:
+        u = name.upper()
+        if _is_gnd(u):
+            return False
+        tokens = ("VBAT", "VIN", "VOUT", "VBUS", "VCC", "VDD", "VSYS", "+3V3", "+5V", "+12V", "+24V", "+48V", "3V3", "3.3V", "5V", "12V", "24V", "48V")
+        return any(tok in u for tok in tokens)
+
+    # 1. Ground plane: prefer exact GND -> PGND/VSS -> highest-fanout pour containing GND
+    gnd_cands: list[str] = []
+    for item in all_pour_items:
+        n = str(item.get("net") or "").strip()
+        if n and _is_gnd(n):
+            gnd_cands.append(n)
+    if not gnd_cands:
+        gnd_cands = [n for n in fanout if _is_gnd(n)]
+
+    gnd_net = ""
+    if gnd_cands:
+        uniq = sorted(set(gnd_cands), key=lambda n: (0 if n.upper() == "GND" else (1 if n.upper() in {"PGND", "VSS"} else 2), -fanout[n], n))
+        gnd_net = uniq[0]
+
+    # 2. Primary power plane: prefer inner-layer (layer >= 15) non-GND pour -> any non-GND pour -> power-rail net
+    inner_pwr = [
+        str(item.get("net") or "").strip()
+        for item in all_pour_items
+        if int(item.get("layer", 0)) >= 15
+        and str(item.get("net") or "").strip()
+        and str(item.get("net") or "").strip() != gnd_net
+        and not _is_gnd(str(item.get("net") or "").strip())
+    ]
+    any_pwr_pour = [
+        str(item.get("net") or "").strip()
+        for item in all_pour_items
+        if str(item.get("net") or "").strip()
+        and str(item.get("net") or "").strip() != gnd_net
+        and not _is_gnd(str(item.get("net") or "").strip())
+    ]
+    pwr_cands = inner_pwr or any_pwr_pour or [n for n in fanout if _is_pwr(n)]
+    pwr_net = ""
+    if pwr_cands:
+        uniq_p = sorted(set(pwr_cands), key=lambda n: (0 if _is_pwr(n) else 1, -fanout[n], n))
+        pwr_net = uniq_p[0]
+
+    return gnd_net, pwr_net
+
+
 def run_native_board_audit(
     board: dict[str, Any],
     *,
     clr_min: float = 0.200,
     wall_min: float = 0.300,
     include_pours: bool = True,
+    gnd_net: str | None = None,
+    pwr_net: str | None = None,
 ) -> dict[str, Any]:
-    """Run C++20 AVX-512 full-board continuous clearance & morphological pour audit."""
+    """Run C++20 full-board continuous clearance & morphological pour audit for any board."""
+    auto_gnd, auto_pwr = auto_detect_plane_nets(board)
+    eff_gnd = auto_gnd if gnd_net is None else gnd_net
+    eff_pwr = auto_pwr if pwr_net is None else pwr_net
+
     ctx = _ExtractedBoardCtx(board)
     ctx._turbo_sync = NativeBoardSync(ctx, board_w=ctx.board_w, board_h=ctx.board_h, m3_holes=ctx.m3_holes)
     ctx._turbo_sync.sync()
@@ -150,23 +228,26 @@ def run_native_board_audit(
             clr_min=clr_min,
             wall_min=wall_min,
             check_fills_vs_all=False,
-            check_l3_vbat=True,
+            check_l3_vbat=bool(eff_pwr),
             check_conn_all=True,
+            gnd_net=eff_gnd,
+            pwr_net=eff_pwr,
         )
         t_board = (time.perf_counter() - t0) * 1000.0
         pours: list[dict[str, Any]] = []
         t_pours = 0.0
         if include_pours:
             tp0 = time.perf_counter()
-            pours = audit_pours(ctx)
+            pours = audit_pours(ctx, gnd_net=eff_gnd, pwr_net=eff_pwr)
             t_pours = (time.perf_counter() - tp0) * 1000.0
     finally:
         ctx._turbo_sync = None
 
     total_ms = (time.perf_counter() - t0) * 1000.0
     return {
-        "engine": "C++20 AVX-512 (pcb_turbo)",
+        "engine": "C++20 SIMD/Native (pcb_turbo)",
         "board_mm": [round(ctx.board_w, 2), round(ctx.board_h, 2)],
+        "plane_nets": {"gnd": eff_gnd or None, "power": eff_pwr or None},
         "primitives": {
             "pads": len(ctx.all_pads),
             "vias": len(ctx.vias),
@@ -176,6 +257,7 @@ def run_native_board_audit(
         "clearance_violations": len(res["clr_viol"]),
         "clearance_samples": res["clr_viol"][:20],
         "min_wall_mm": round(res["min_wall"], 4) if math.isfinite(res["min_wall"]) else None,
+        "power_plane_disc_vias": len(res["vbat_disc_vias"]),
         "vbat_disc_vias": len(res["vbat_disc_vias"]),
         "unconnected_nets": res["unconn"],
         "pour_planes": pours,
@@ -197,6 +279,7 @@ __all__ = [
     "CostWeights",
     "MstEdgeOut",
     "TurboPlacer",
+    "auto_detect_plane_nets",
     "find_placer_lib",
     "find_turbo_lib",
     "native_status",

@@ -578,6 +578,38 @@ class TestJlcXrayGuard(unittest.TestCase):
             self.assertIn(cmd, agents_md)
             self.assertIn(cmd, skill_md)
 
+    def test_native_auto_detect_plane_nets_across_board_domains(self) -> None:
+        from jlc_xray_guard.native import auto_detect_plane_nets
+
+        # 1. Generic 4-layer STM32 MCU board (GND + +3V3 inner plane)
+        mcu_board = {
+            "pours": [
+                {"layer": 15, "net": "GND"},
+                {"layer": 16, "net": "+3V3"},
+            ],
+            "pads": [
+                {"net": "GND"}, {"net": "GND"}, {"net": "+3V3"}, {"net": "PA0"},
+            ],
+            "vias": [],
+        }
+        self.assertEqual(auto_detect_plane_nets(mcu_board), ("GND", "+3V3"))
+
+        # 2. High-power 48V DC-DC converter (PGND + VIN_48V inner plane)
+        pwr_board = {
+            "pours": [
+                {"layer": 15, "net": "PGND"},
+                {"layer": 16, "net": "VIN_48V"},
+                {"layer": 2, "net": "PGND"},
+            ],
+            "pads": [{"net": "PGND"}, {"net": "VIN_48V"}, {"net": "SW1"}],
+            "vias": [],
+        }
+        self.assertEqual(auto_detect_plane_nets(pwr_board), ("PGND", "VIN_48V"))
+
+        # 3. 6-layer high-density ESC benchmark board
+        esc_board = extract_from_path(EXAMPLES / "esc_4in1_6layer_65x65")
+        self.assertEqual(auto_detect_plane_nets(esc_board), ("GND", "VBAT_BUS"))
+
 
 if __name__ == "__main__":
     unittest.main()

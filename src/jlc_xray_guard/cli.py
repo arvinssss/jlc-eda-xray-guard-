@@ -220,6 +220,8 @@ def _cmd_native_audit(args: argparse.Namespace) -> int:
         clr_min=args.clr_min,
         wall_min=args.wall_min,
         include_pours=not args.no_pours,
+        gnd_net=args.gnd_net,
+        pwr_net=args.pwr_net,
     )
     passed = res["clearance_violations"] == 0
     res["pass"] = passed
@@ -370,6 +372,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_nat.add_argument("project", help="Path to .eprj3 folder, .eprj3 file, .epcb2, or .epro2")
     p_nat.add_argument("--clr-min", type=float, default=0.200, help="Minimum copper clearance in mm (default 0.200)")
     p_nat.add_argument("--wall-min", type=float, default=0.300, help="Minimum via hole-wall clearance in mm (default 0.300)")
+    p_nat.add_argument("--gnd-net", default=None, help="Override ground plane net name (default: auto-detected)")
+    p_nat.add_argument("--pwr-net", default=None, help="Override primary power plane net name (default: auto-detected)")
     p_nat.add_argument("--no-pours", action="store_true", help="Skip 4-plane morphological pour neck-down audit")
     p_nat.add_argument("--json", action="store_true", help="Output JSON")
     p_nat.set_defaults(func=_cmd_native_audit)

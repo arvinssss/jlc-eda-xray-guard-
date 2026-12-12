@@ -921,6 +921,8 @@ def audit_board(
     check_conn_all: bool = True,
     conn_tol: float = 0.08,
     conn_ll_tol: float = 0.06,
+    gnd_net: str = "GND",
+    pwr_net: str = "VBAT_BUS",
 ) -> dict:
     """Full-board multi-threaded spatial-grid audit (<10 ms!):
     Returns dict with keys: clr_viol [(g, lyr, desc)], min_wall, vbat_disc_vias [via dicts], unconn [(net, islands)].
@@ -936,9 +938,11 @@ def audit_board(
     out_uisl = (ctypes.c_int32 * max_u)()
     out_nu = ctypes.c_int32(0)
 
+    pwr_nid = net_id_of(pwr_net) if pwr_net else 0
+    gnd_nid = net_id_of(gnd_net) if gnd_net else 0
     _LIB.tb_audit_board(
         h, float(clr_min), float(wall_min), 1 if check_fills_vs_all else 0,
-        1 if check_l3_vbat else 0, net_id_of("VBAT_BUS"), net_id_of("GND"),
+        1 if (check_l3_vbat and pwr_nid > 0) else 0, pwr_nid, gnd_nid,
         1 if check_conn_all else 0, float(conn_tol), float(conn_ll_tol),
         max_v, out_v, ctypes.byref(out_nv), ctypes.byref(out_mw),
         max_d, out_disc, ctypes.byref(out_nd),
@@ -967,15 +971,26 @@ def set_net_clearances(ctx, net_clr_map: dict[str, float]) -> None:
     _LIB.tb_set_net_clr(h, len(net_clr_map), nids, vals)
 
 
-def audit_pours(ctx, step_mm: float = 0.10, pour_clr: float = 0.254, min_neck_mm: float = 0.30) -> list[dict]:
-    """4-thread high-res 0.10mm copper pour & morphological neck-down pre-audit for L2/L3/L5/L6 planes."""
+def audit_pours(
+    ctx,
+    step_mm: float = 0.10,
+    pour_clr: float = 0.254,
+    min_neck_mm: float = 0.30,
+    gnd_net: str = "GND",
+    pwr_net: str = "VBAT_BUS",
+) -> list[dict]:
+    """4-thread high-res 0.10mm copper pour & morphological neck-down pre-audit for inner/outer planes."""
     h = get_board(ctx).handle
     out4 = (CPourAudit * 4)()
+    gnd_nid = net_id_of(gnd_net) if gnd_net else 0
+    pwr_nid = net_id_of(pwr_net) if pwr_net else 0
     _LIB.tb_audit_pours(
-        h, net_id_of("GND"), net_id_of("VBAT_BUS"),
+        h, gnd_nid, pwr_nid,
         float(step_mm), float(pour_clr), float(min_neck_mm), out4,
     )
-    names = {15: "L2_IN1_GND", 16: "L3_IN2_VBAT_BUS", 18: "L5_IN4_GND", 2: "L6_BOT_GND"}
+    g_lbl = gnd_net or "GND"
+    p_lbl = pwr_net or "PWR"
+    names = {15: f"L2_IN1_{g_lbl}", 16: f"L3_IN2_{p_lbl}", 18: f"L5_IN4_{g_lbl}", 2: f"L6_BOT_{g_lbl}"}
     return [
         {
             "name": names.get(out4[i].layer, f"L{out4[i].layer}"),
