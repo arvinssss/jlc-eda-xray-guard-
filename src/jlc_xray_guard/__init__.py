@@ -7,19 +7,25 @@ from .fc_catalog import PART_CATALOG
 from .fc_planner import default_fc_spec, plan_flight_controller
 from .isomorphism import verify_board_isomorphism, verify_isomorphism
 from .lceda_bridge import doctor, run_headless_drc
+from .report_builder import build_audit_report_html, collect_board_report_entry
 from .rules_gate import check_manufacturing_geometry, check_trace_geometry, run_board_audit
 from .sch_diff import diff_sch_vs_pcb
+from .view3d_builder import build_view3d_html, extract_3d_scene
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
     "__version__",
     "PART_CATALOG",
+    "build_audit_report_html",
     "build_offline_html",
+    "build_view3d_html",
     "check_manufacturing_geometry",
     "check_trace_geometry",
+    "collect_board_report_entry",
     "default_fc_spec",
     "diff_sch_vs_pcb",
     "doctor",
+    "extract_3d_scene",
     "extract_from_path",
     "extract_project_sch",
     "extract_sch_from_path",

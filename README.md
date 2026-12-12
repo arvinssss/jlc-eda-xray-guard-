@@ -5,7 +5,7 @@
   <img src="https://img.shields.io/badge/C%2B%2B20-AVX--512%20SIMD%20Turbo%20(7.2k%20LOC)-F97316?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++20 AVX-512 Turbo" />
   <img src="https://img.shields.io/badge/Python-3.10%2B%20%7C%20Zero%20Deps-38BDF8?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+ Zero Deps" />
   <img src="https://img.shields.io/badge/EasyEDA%20Pro-v4.1.70%2B%20(v4.1.128%20Verified)-10B981?style=for-the-badge" alt="EasyEDA Pro v4.1.128" />
-  <img src="https://img.shields.io/badge/Tests-34%2F34%20Passing-22C55E?style=for-the-badge" alt="34/34 Passing" />
+  <img src="https://img.shields.io/badge/Tests-38%2F38%20Passing-22C55E?style=for-the-badge" alt="38/38 Passing" />
   <img src="https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge" alt="MIT License" />
 </p>
 
@@ -161,12 +161,15 @@ PYTHONPATH=src python3 -m jlc_xray_guard --help
 | `jlc-xray-guard audit <path> --via-annular ...` | 按板厂工艺实时覆盖 7 项 DFM 阈值（单位 mm） | `jlc-xray-guard audit examples/esc_4in1_6layer_65x65 --via-annular 0.09 --edge-clearance 0.25` |
 | `jlc-xray-guard iso <path>` | 单独运行 G45 6-Hop 同类链路同构门禁 | `jlc-xray-guard iso examples/fault_injection_demo --allow-diff U_M*.9` |
 | `jlc-xray-guard schdiff <eprj3>` | 原理图 `.esch2` 与 PCB 逐脚网表对账（多件/少件/错网/未同步网，纯离线） | `jlc-xray-guard schdiff examples/esc_4in1_6layer_65x65 --json` |
+| `jlc-xray-guard native-audit <path>` | 运行可选 C++20 全板连续间距 + 4 平面形态学铜颈审计（未编译返回 exit 4） | `jlc-xray-guard native-audit examples/esc_4in1_6layer_65x65 --json` |
+| `jlc-xray-guard report <path> -o <html >` | 任意板卡一键生成零外链交互式 10 关 + 阈值滑块 + SCH 对账 HTML 报告 | `jlc-xray-guard report examples/esc_4in1_6layer_65x65 -o out/report.html` |
+| `jlc-xray-guard view3d <path> -o <html >` | 任意板卡一键生成零外链 3D 悬空栈层炸开 + 网络高亮 HTML 透视仪 | `jlc-xray-guard view3d examples/esc_4in1_6layer_65x65 -o out/board3d.html` |
 | `jlc-xray-guard drc <eprj3>` | 在 `%TEMP%` 隔离副本上运行官方 `lceda-pro --headless` 原生 DRC | `jlc-xray-guard drc examples/buck_40v3a_module --json` |
-| `jlc-xray-guard studio` | 启动交互式 X-Ray 审板台（同类链路高亮 / 逐脚过关 / 虚拟万用表） | `jlc-xray-guard studio --root examples --port 8765` |
-| `jlc-xray-guard bundle <path> -o <html >` | 导出零依赖单文件离线交互审板 HTML（双击即用） | `jlc-xray-guard bundle examples/esc_4in1_6layer_65x65 -o out/esc.audit.html` |
+| `jlc-xray-guard studio` | 启动交互式 2D X-Ray 审板台（同类链路高亮 / 逐脚过关 / 虚拟万用表） | `jlc-xray-guard studio --root examples --port 8765` |
+| `jlc-xray-guard bundle <path> -o <html >` | 导出零依赖单文件离线交互 2D X-Ray 审板 HTML（双击即用） | `jlc-xray-guard bundle examples/esc_4in1_6layer_65x65 -o out/esc.audit.html` |
 | `jlc-xray-guard plan` | 飞控红黑榜选料顾问与 STM32F405 43 脚零冲突架构规划 | `jlc-xray-guard plan --catalog` / `jlc-xray-guard plan --json` |
 | `jlc-xray-guard extract <path>` | 提取工程拓扑、底层焊盘精准坐标与几何 JSON | `jlc-xray-guard extract examples/buck_40v3a_module -o out/board.json` |
-| `jlc-xray-guard doctor` | 诊断官方 `lceda-pro` 客户端版本与桥接状态 | `jlc-xray-guard doctor` |
+| `jlc-xray-guard doctor` | 诊断官方 `lceda-pro` CLI 与 C++20 原生加速内核就绪状态 | `jlc-xray-guard doctor` |
 
 完整操作指南、交互式审板台与虚拟万用表手册请查阅 [docs/USAGE.md](./docs/USAGE.md)。
 
@@ -240,8 +243,8 @@ report = run_board_audit("examples/esc_4in1_6layer_65x65", allow_diffs={"U_M*.9"
 print(report["pass"], report["summary"])
 ```
 
-### 8.2 交给任意 AI Agent 直接跑（零配置终端 CLI）
-主流 AI Coding Agent（Claude Code / Antigravity / Codex / Cursor / DeepSeek / Trae）配合 [skill/SKILL.md](./skill/SKILL.md) 直接调用本地 CLI，无需 MCP 样板：
+### 8.2 交给任意 AI Agent 直接跑（模型无关 · 零配置终端 CLI）
+仓库根目录内置跨模型标准 **[AGENTS.md](./AGENTS.md)** 与 **[skill/SKILL.md](./skill/SKILL.md)**，主流 AI Coding Agent（Claude Code / Codex / Cursor / DeepSeek / Qwen / Trae / OpenCode / Antigravity）克隆即可直接调用全部 12 条 CLI 命令，无需 MCP 或插件：
 
 - **打板前全量体检 + 离线交互审板报告**：
   > `请运行 jlc-xray-guard audit <工程路径> --json 对板子做 10 关毫秒级离线体检；若本机已装 lceda-pro 再跑 jlc-xray-guard drc <工程路径> --json 隔离验证原生 DRC，并导出 out/review.audit.html，最后按 ERROR（含毫米坐标与修复建议）/ WARN / 过关项汇报。`
@@ -261,7 +264,7 @@ print(report["pass"], report["summary"])
 | T3 | 故障注入板与旧板卡 10 关规则全召回精准拦截 | `jlc-xray-guard audit examples/fault_injection_demo --allow-diff U_M*.9` | 拦截 `GEOM-ORTHO-90` + `ISO-6HOP`；故障生成器 7/7 新增 DFM 100% 召回 | ✅ 已实测 |
 | T4 | 导出零依赖离线单文件交互式 X-Ray 审板 HTML | `jlc-xray-guard bundle examples/esc_4in1_6layer_65x65 -o out/esc.audit.html` | 双击即用：同类链路高亮 + 逐脚过关打卡 + 2×2 找茬 + 水流脉冲 + 虚拟万用表 | ✅ 已实测 |
 | T5 | 对接官方 `lceda-pro` CLI 探活与 `%TEMP%` 隔离无头原生 DRC | `jlc-xray-guard doctor` / `jlc-xray-guard drc <eprj3>` | 识别官方客户端版本与桥接状态；缺失客户端严格返回 `4 UNKNOWN` | ✅ 已实测 |
-| T6 | 飞控红黑榜选料规划 + 全套自动化单元测试（含 C++20 原生内核联调） | `python -m unittest discover -s tests -v` | 34 项单元与集成回归测试全绿（含 CLI 阈值覆盖、墓碑重放、性能红线与 C++20 AVX-512 实测） | ✅ 已实测 |
+| T6 | 飞控红黑榜选料规划 + 全套自动化单元测试（含跨平台 C++20、`report`/`view3d`/`native-audit`） | `python -m unittest discover -s tests -v` | 38 项单元与集成回归测试全绿（含 CLI 阈值覆盖、墓碑重放、性能红线、通用报告/3D 与 C++20 实测） | ✅ 已实测 |
 | T7 | 原理图 `.esch2` 只读解析 + SCH vs PCB 逐脚对账 | `jlc-xray-guard schdiff examples/fault_injection_demo --json` | 黄金板 841 脚 0 误报；故障板精确命中 `R_GH2U.2`（`M2_GH_U` vs `GND`），全流程 `< 800 ms` | ✅ 已实测 |
 
 ---

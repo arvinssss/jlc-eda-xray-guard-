@@ -508,6 +508,76 @@ class TestJlcXrayGuard(unittest.TestCase):
         finally:
             pl.close()
 
+    def test_cli_report_generates_standalone_interactive_html(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="jlc_rep_") as td:
+            out_fault = Path(td) / "fault_report.html"
+            p = _run_cli(
+                "report", str(EXAMPLES / "fault_injection_demo"),
+                "-o", str(out_fault), "--allow-diff", "U_M*.9", "--json",
+            )
+            self.assertEqual(p.returncode, 0, p.stderr)
+            meta = json.loads(p.stdout)
+            self.assertFalse(meta["pass"])
+            self.assertFalse(meta["schdiff_pass"])
+            self.assertGreater(meta["errors"], 0)
+            html = out_fault.read_text(encoding="utf-8")
+            self.assertIn("window.__REPORT_DATA__", html)
+            self.assertNotIn("https://", html)
+            self.assertNotIn("http://", html)
+
+            out_buck = Path(td) / "buck_report.html"
+            p2 = _run_cli("report", str(EXAMPLES / "buck_40v3a_module"), "-o", str(out_buck), "--json")
+            self.assertEqual(p2.returncode, 0, p2.stderr)
+            meta2 = json.loads(p2.stdout)
+            self.assertTrue(meta2["pass"])
+            self.assertTrue(meta2["schdiff_pass"])
+
+    def test_cli_view3d_generates_universal_3d_viewer_for_any_board(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="jlc_3d_") as td:
+            for name, min_comps, min_layers in [
+                ("esc_4in1_6layer_65x65", 250, 6),
+                ("esc_single_40x40", 50, 4),
+                ("buck_40v3a_module", 15, 1),
+            ]:
+                out_html = Path(td) / f"{name}_3d.html"
+                p = _run_cli("view3d", str(EXAMPLES / name), "-o", str(out_html), "--json")
+                self.assertEqual(p.returncode, 0, p.stderr)
+                meta = json.loads(p.stdout)
+                self.assertGreaterEqual(meta["components"], min_comps)
+                self.assertGreaterEqual(meta["layers"], min_layers)
+                html = out_html.read_text(encoding="utf-8")
+                self.assertIn("window.__SCENE_3D__", html)
+                self.assertNotIn("https://", html)
+                self.assertNotIn("http://", html)
+
+    def test_cli_native_audit_and_doctor_native_status(self) -> None:
+        p_doc = _run_cli("doctor", "--lceda-bin", str(REPO_ROOT / "nonexistent_lceda_bin"))
+        self.assertEqual(p_doc.returncode, 4)
+        doc_data = json.loads(p_doc.stdout)
+        self.assertIn("native_cpp20", doc_data)
+        self.assertIn("pcb_turbo_available", doc_data["native_cpp20"])
+
+        if doc_data["native_cpp20"]["pcb_turbo_available"]:
+            # 6-layer 65x65 golden board
+            p_nat = _run_cli("native-audit", str(EXAMPLES / "esc_4in1_6layer_65x65"), "--json")
+            self.assertEqual(p_nat.returncode, 0, p_nat.stderr)
+            nd = json.loads(p_nat.stdout)
+            self.assertTrue(nd["pass"])
+            self.assertEqual(nd["clearance_violations"], 0)
+            # Compact 27x18.4 mm board (regression check for floodfill bounds clamp)
+            p_buck = _run_cli("native-audit", str(EXAMPLES / "buck_40v3a_module"), "--json")
+            self.assertEqual(p_buck.returncode, 0, p_buck.stderr)
+            nb = json.loads(p_buck.stdout)
+            self.assertTrue(nb["pass"])
+            self.assertEqual(len(nb["pour_planes"]), 4)
+
+    def test_universal_agent_docs_present(self) -> None:
+        agents_md = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        skill_md = (REPO_ROOT / "skill" / "SKILL.md").read_text(encoding="utf-8")
+        for cmd in ("audit", "schdiff", "report", "view3d", "native-audit", "doctor"):
+            self.assertIn(cmd, agents_md)
+            self.assertIn(cmd, skill_md)
+
 
 if __name__ == "__main__":
     unittest.main()

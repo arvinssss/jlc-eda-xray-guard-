@@ -21,9 +21,12 @@ from .fc_catalog import PART_CATALOG
 from .fc_planner import plan_flight_controller
 from .isomorphism import verify_isomorphism
 from .lceda_bridge import doctor as bridge_doctor, run_headless_drc
+from .native import native_status, run_native_board_audit
+from .report_builder import build_audit_report_html
 from .rules_gate import run_board_audit
 from .sch_diff import diff_sch_vs_pcb
 from .studio_server import serve_studio
+from .view3d_builder import build_view3d_html
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
@@ -162,6 +165,79 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_report(args: argparse.Namespace) -> int:
+    res = build_audit_report_html(
+        args.project,
+        allow_diffs=set(args.allow_diff),
+        max_depth=args.depth,
+        include_schdiff=not args.no_schdiff,
+        include_native=not args.no_native,
+        output_path=args.output,
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"Generated interactive Audit Report -> {res['output']} ({res['bytes']:,} bytes) | "
+            f"Board: {res['board']} | AUDIT_PASS={res['pass']} ({res['errors']}E/{res['warnings']}W) | "
+            f"SCH={res['schdiff_pass']} | NativeC++={res['native_used']}"
+        )
+    return 0
+
+
+def _cmd_view3d(args: argparse.Namespace) -> int:
+    res = build_view3d_html(args.project, output_path=args.output, title=args.title)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"Generated 3D Floating PCB Viewer -> {res['output']} ({res['bytes']:,} bytes) | "
+            f"Board: {res['board']} ({res['board_mm'][0]}x{res['board_mm'][1]} mm, {res['layers']}L, "
+            f"{res['components']} comps, {res['traces']} traces, {res['vias']} vias)"
+        )
+    return 0
+
+
+def _cmd_native_audit(args: argparse.Namespace) -> int:
+    st = native_status()
+    if not st["pcb_turbo_available"]:
+        msg = {
+            "status": "NOT_BUILT",
+            "exit_code": 4,
+            "native_status": st,
+            "hint": "Optional C++20 native engine is not built. Run `python native/build.py` (or `py -X utf8 native/build.py` on Windows).",
+        }
+        if args.json:
+            print(json.dumps(msg, ensure_ascii=False, indent=2))
+        else:
+            print("Native C++20 Engine: NOT_BUILT (exit 4)")
+            print(f"  Hint: {msg['hint']}")
+        return 4
+
+    board = extract_from_path(args.project)
+    res = run_native_board_audit(
+        board,
+        clr_min=args.clr_min,
+        wall_min=args.wall_min,
+        include_pours=not args.no_pours,
+    )
+    passed = res["clearance_violations"] == 0
+    res["pass"] = passed
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"Native C++20 Audit ({res['engine']}) | Board: {res['board_mm'][0]}x{res['board_mm'][1]} mm | "
+            f"Pads: {res['primitives']['pads']} | Lines: {res['primitives']['lines']} | Vias: {res['primitives']['vias']}"
+        )
+        print(
+            f"  Clearance violations: {res['clearance_violations']} | Min via wall: {res['min_wall_mm']} mm | "
+            f"Board audit: {res['audit_board_ms']} ms | Pours ({len(res['pour_planes'])} planes): {res['audit_pours_ms']} ms"
+        )
+        print(f"NATIVE_AUDIT_PASS = {passed}")
+    return 0 if passed else 2
+
+
 def _cmd_studio(args: argparse.Namespace) -> int:
     roots = [Path(r) for r in args.root] if args.root else None
     serve_studio(host=args.host, port=args.port, extra_roots=roots)
@@ -170,6 +246,7 @@ def _cmd_studio(args: argparse.Namespace) -> int:
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
     info = bridge_doctor(args.lceda_bin)
+    info["native_cpp20"] = native_status()
     print(json.dumps(info, ensure_ascii=False, indent=2))
     return 0 if info["binary"] else 4
 
@@ -271,6 +348,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_bun.add_argument("--blank", action="store_true", help="Build universal drag-and-drop studio without embedded board")
     p_bun.add_argument("-o", "--output", required=True, help="Output .html file path")
     p_bun.set_defaults(func=_cmd_bundle)
+
+    p_rep = sub.add_parser("report", help="Generate standalone interactive 10-gate + threshold-slider HTML audit report")
+    p_rep.add_argument("project", help="Path to .eprj3 folder, .eprj3 file, .epcb2, or .epro2")
+    p_rep.add_argument("-o", "--output", required=True, help="Output .html file path")
+    p_rep.add_argument("--allow-diff", action="append", default=[], help="Intentional shared-pin allowlist (e.g. U_M*.9)")
+    p_rep.add_argument("--depth", type=int, default=6, help="Max passive traversal depth (default 6)")
+    p_rep.add_argument("--no-schdiff", action="store_true", help="Skip schematic-vs-PCB reconciliation even if sch/ exists")
+    p_rep.add_argument("--no-native", action="store_true", help="Skip optional C++20 native benchmark even if compiled")
+    p_rep.add_argument("--json", action="store_true", help="Output summary JSON")
+    p_rep.set_defaults(func=_cmd_report)
+
+    p_3d = sub.add_parser("view3d", help="Generate standalone 3D floating exploded-stackup & net-highlight HTML viewer")
+    p_3d.add_argument("project", help="Path to .eprj3 folder, .eprj3 file, .epcb2, or .epro2")
+    p_3d.add_argument("-o", "--output", required=True, help="Output .html file path")
+    p_3d.add_argument("--title", default=None, help="Override display board title")
+    p_3d.add_argument("--json", action="store_true", help="Output summary JSON")
+    p_3d.set_defaults(func=_cmd_view3d)
+
+    p_nat = sub.add_parser("native-audit", help="Run optional C++20 continuous clearance & morphological pour audit")
+    p_nat.add_argument("project", help="Path to .eprj3 folder, .eprj3 file, .epcb2, or .epro2")
+    p_nat.add_argument("--clr-min", type=float, default=0.200, help="Minimum copper clearance in mm (default 0.200)")
+    p_nat.add_argument("--wall-min", type=float, default=0.300, help="Minimum via hole-wall clearance in mm (default 0.300)")
+    p_nat.add_argument("--no-pours", action="store_true", help="Skip 4-plane morphological pour neck-down audit")
+    p_nat.add_argument("--json", action="store_true", help="Output JSON")
+    p_nat.set_defaults(func=_cmd_native_audit)
 
     p_stu = sub.add_parser("studio", help="Start interactive PCB X-Ray Audit Studio Web Server")
     p_stu.add_argument("--host", default="127.0.0.1", help="Bind host (use 0.0.0.0 for LAN / iPad access)")

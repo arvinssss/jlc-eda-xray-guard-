@@ -1,38 +1,53 @@
 ---
 name: jlc-eda-xray-guard
-description: Ultra-fast, zero-dependency Python CLI & SDK for EasyEDA Pro (.eprj3 / .epcb2 / .epro2) PCB verification, 6-hop multi-channel isomorphism checking, isolated native headless DRC, and interactive X-Ray review export.
+description: Model-agnostic, zero-dependency Python CLI & optional C++20 SIMD SDK for EasyEDA Pro (.eprj3 / .epcb2 / .esch2 / .epro2) 10-gate PCB verification, 6-hop isomorphism, SCH-vs-PCB netlist reconciliation, isolated native DRC, interactive reports, and 3D stackup views.
 ---
 
-# JLC EDA X-Ray Guard — Agent Workflow Skill
+# JLC EDA X-Ray Guard — Universal Agent Skill
 
-## Core Principle (Pure Python CLI/SDK · Zero Boilerplate)
-Run direct local CLI commands (`jlc-xray-guard audit <path> --json`, ~230 ms on a 255-part 6-layer board) or import `jlc_xray_guard` directly in Python. Zero plugin setup, zero schema token bloat, 100% deterministic raw-geometry accuracy, and trivial to extend or customize on the fly.
+## Core Principle (CLI + Python SDK First · Model-Agnostic · Zero Boilerplate)
+Drive `jlc-xray-guard` directly via local shell commands or `import jlc_xray_guard` in Python. Zero MCP servers, zero IDE plugin lock-in, zero third-party pip dependencies, strict machine-readable JSON output, and deterministic exit codes (`0 = PASS`, `2 = FAIL`, `4 = UNKNOWN / NOT_BUILT`).
 
-Never declare a PCB layout or revision complete without machine-verifiable evidence.
+If `jlc-xray-guard` is not on `PATH`, run `PYTHONPATH=src python3 -m jlc_xray_guard ...` (or `$env:PYTHONPATH="$PWD\src"; py -X utf8 -m jlc_xray_guard ...` on Windows PowerShell).
 
-## Standard Closed-Loop Procedure
+Never declare a PCB layout or revision clean without verifiable command output.
 
-1. **Millisecond Offline Audit (Direct CLI, Read-Only, ~15–250 ms)**
+## Standard Closed-Loop Verification Procedure
+
+0. **Environment Self-Check (Official `lceda-pro` + Optional C++20 Engine)**
+   ```bash
+   jlc-xray-guard doctor
+   ```
+
+1. **10-Gate Offline Audit + 6-Hop Isomorphism (`~15–320 ms`, Read-Only)**
    ```bash
    jlc-xray-guard audit <project_path> --json
    ```
-   Inspect `diagnostics[]`: each entry supplies exact `rule_id`, `layer`, `net`, `xy_mm`, `reason`, and `suggested_fix`.
+   - Checks 10 hard rules: `GEOM-ORTHO-90`, `GEOM-ACUTE-TRAP`, `GEOM-NON-OCTILINEAR`, `GEOM-NARROW-TRACE`, `TOPO-SAME-NET-OVERLAP`, `TOPO-DANGLING-STUB`, `GEOM-VIA-ANNULAR-WALL`, `GEOM-EDGE-CLEARANCE`, `GEOM-VIA-IN-PAD`, and `ISO-6HOP`.
+   - Override board-house DFM rules on demand (`--via-annular`, `--via-wall`, `--edge-clearance`, `--min-trace-warn`, `--min-trace-error`, `--same-net-overlap`, `--snap-eps`).
+   - Only pass `--allow-diff` (e.g., `U_M*.9`) after the user confirms an intentional single-channel shared peripheral.
 
-2. **Multi-Channel Isomorphism Verification**
-   - Verify `summary.iso_fatal_errors == 0` across replicated channels.
-   - Only pass `--allow-diff` (e.g., `U_M*.9`) after confirming with the user that the asymmetry is an intentional shared peripheral.
+2. **Offline Schematic ↔ PCB Pin-by-Pin Netlist Reconciliation (`~20–500 ms`)**
+   ```bash
+   jlc-xray-guard schdiff <project_dir> --json
+   ```
+   - Parses `.esch2` directly and checks every `(ref, pin)` net against PCB pads without opening the GUI.
 
-3. **Fast Iterative Repair**
-   - Fix reported `ERROR` items in priority order: `ISO-6HOP` wiring/value mismatches -> `GEOM-ORTHO-90` orthogonal bends -> warnings.
-   - Re-run `jlc-xray-guard audit` after each edit (~0.2 s feedback loop) until `pass == true` (`exit code 0`).
+3. **Optional Sub-5 ms C++20 Continuous Clearance & Pour Audit**
+   ```bash
+   jlc-xray-guard native-audit <project_path> --json
+   ```
+   - Returns exit `4` if not yet compiled; compile cross-platform (Windows/Linux/macOS) with `python native/build.py` (never required for pure-Python steps).
 
-4. **Isolated Official Native DRC Sign-Off**
+4. **Isolated Official EasyEDA Pro Native DRC Sign-Off**
    ```bash
    jlc-xray-guard drc <project_path> --json
    ```
-   Interpret exit codes strictly: `0 = PASS`, `2 = FAIL`, `4 = UNKNOWN` (never treat `UNKNOWN` as pass).
+   - Clones project into temp storage before launching headless `lceda-pro`. Strictly interpret `0 = PASS`, `2 = FAIL`, `4 = UNKNOWN`.
 
-5. **Human Visual Handoff**
+5. **Human Visual Handoff (Zero-CDN Single-File HTML Exports)**
    ```bash
-   jlc-xray-guard bundle <project_path> -o review.audit.html
+   jlc-xray-guard report <project_path> -o out/report.html   # 10-gate + live threshold sliders + SCH diff
+   jlc-xray-guard view3d <project_path> -o out/board3d.html  # Universal 3D exploded stackup + net pulse
+   jlc-xray-guard bundle <project_path> -o out/review.html   # 2D X-Ray studio + 2x2 diff + virtual DMM
    ```

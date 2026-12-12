@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jlc-eda-xray-guard"
-version = "0.1.0"
+version = "0.2.0"
 description = "Deterministic PCB audit guardrail, 6-hop multi-channel isomorphism verifier, virtual DMM, and interactive X-Ray review studio for EasyEDA Pro (JLCEDA Pro)."
 readme = "README.md"
 license = { text = "MIT" }
