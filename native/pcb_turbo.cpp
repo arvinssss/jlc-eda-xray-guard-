@@ -4675,8 +4675,8 @@ static void run_plane_floodfill(
         }
     };
 
-    int sx = static_cast<int>(std::llround(32.5 / step_f));
-    int sy = static_cast<int>(std::llround((is_vbat_u ? 25.0 : 32.5) / step_f));
+    int sx = clampi(static_cast<int>(std::llround(0.5 * tb->board_w / step_f)), 0, nx - 1);
+    int sy = clampi(static_cast<int>(std::llround((is_vbat_u ? std::min(25.0, 0.5 * tb->board_h) : 0.5 * tb->board_h) / step_f)), 0, ny - 1);
     bfs(out_blk, out_vis, sx, sy);
     out_nx = nx; out_ny = ny;
 }
@@ -4736,8 +4736,8 @@ static DWORD WINAPI pour_worker_fn(LPVOID arg) {
     }
     std::vector<uint8_t> vis_e(n2, 0u);
     std::vector<int32_t> q; q.reserve(n2 >> 1);
-    int sx = static_cast<int>(std::llround(32.5 / pt->step_mm));
-    int sy = static_cast<int>(std::llround((pt->is_vbat_u ? 25.0 : 32.5) / pt->step_mm));
+    int sx = clampi(static_cast<int>(std::llround(0.5 * pt->tb->board_w / pt->step_mm)), 0, nx - 1);
+    int sy = clampi(static_cast<int>(std::llround((pt->is_vbat_u ? std::min(25.0, 0.5 * pt->tb->board_h) : 0.5 * pt->tb->board_h) / pt->step_mm)), 0, ny - 1);
     int sidx = sx * ny + sy;
     if (eroded_blk[sidx]) {
         int best = -1, bd2 = 1 << 30;
