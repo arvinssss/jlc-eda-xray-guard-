@@ -1,16 +1,19 @@
 # JLC EDA X-Ray Guard (`jlc-eda-xray-guard`)
 
 <p align="center">
+  <a href="https://arvinssss.github.io/jlc-eda-xray-guard-/"><img src="https://img.shields.io/badge/Live%20Demo-在线体验%20X--Ray%20审板台-EC4899?style=for-the-badge" alt="Live X-Ray Studio Demo" /></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B%20%7C%20Zero%20Deps-38BDF8?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+ Zero Deps" />
   <img src="https://img.shields.io/badge/EasyEDA%20Pro-v4.1.70%2B%20(v4.1.128%20Verified)-10B981?style=for-the-badge" alt="EasyEDA Pro v4.1.128" />
-  <img src="https://img.shields.io/badge/Offline%20Gates-10%20Hard%20Rules-A78BFA?style=for-the-badge" alt="10 Hard Rules" />
-  <img src="https://img.shields.io/badge/6L%20255--Part%20Audit-~0.3s-F59E0B?style=for-the-badge" alt="0.3s Audit" />
+  <img src="https://img.shields.io/badge/Offline%20Gates-10%20DFM%20%2B%20SCH%20Diff-A78BFA?style=for-the-badge" alt="10 DFM + SCH Diff" />
+  <img src="https://img.shields.io/badge/Tests-33%2F33%20Passing-22C55E?style=for-the-badge" alt="33/33 Passing" />
   <img src="https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge" alt="MIT License" />
 </p>
 
-> 面向 **嘉立创 EDA 专业版（EasyEDA Pro `v4.1.70+` / 实测 `v4.1.128`）** 的纯 Python 极速 PCB 物理与拓扑审板引擎、**6-Hop 同类链路同构门禁**与**交互式 X-Ray 链路高亮审板透视台**。
+> 面向 **嘉立创 EDA 专业版（EasyEDA Pro `v4.1.70+` / 实测 `v4.1.128`）** 的纯 Python 极速 PCB 物理与拓扑审板引擎、**6-Hop 同类链路同构门禁**、**离线原理图↔PCB 逐脚网表对账（`schdiff`）**与**交互式 X-Ray 链路高亮审板透视台**。
 >
-> **纯 Python 零第三方依赖**（标准库 + 原生 HTML5 Canvas，零插件/零 MCP 样板，说改就改）｜**毫秒级直读**（6 层 255 件高密板全套 10 关校验实测 **`~0.3 s`**）｜**只读隔离执行**（永不污染原工程）
+> **纯 Python 零第三方依赖**（标准库 + 原生 HTML5 Canvas，零插件/零 MCP 样板，说改就改）｜**毫秒级直读**（6 层 255 件高密板 10 关审计 `~0.3 s` / 5 页原理图对账 `~0.45 s`）｜**只读隔离执行**（永不污染原工程）
+>
+> **免安装在线交互演示（GitHub Pages）**：👉 **[点此打开 6 层 255 器件实板 X-Ray 链路审计台](https://arvinssss.github.io/jlc-eda-xray-guard-/)**（浏览器纯本地运行，支持点击任意焊盘看**同类链路高亮**、**逐脚过关打卡**、**2×2 复用找茬**、**水流脉冲**、**虚拟万用表**，并可直接拖入你的 `.epcb2` / `.epro2` 零上传离线审板）
 >
 > 参赛话题：`#嘉立创EDA AI生态热身赛`
 
@@ -74,16 +77,20 @@
 
 ```mermaid
 flowchart LR
-    A[EasyEDA Pro 工程<br/>.eprj3 / .epcb2 / .epro2] --> B[epcb_parser<br/>V3日志重放 · 底层镜像校准 · 真几何]
+    A[EasyEDA Pro 工程<br/>.eprj3 / .epcb2 / .esch2] --> B[epcb_parser<br/>V3日志重放 · 底层镜像校准 · 真几何]
+    A --> S[esch_parser<br/>.esch2 多文档分节 · DSU网表传播]
     B --> C[rules_gate<br/>10条离线DFM/几何硬门禁 + 阈值覆盖]
     B --> D[isomorphism<br/>G45 6-Hop 同类链路同构 GED]
+    B --> SD[sch_diff<br/>SCH vs PCB 逐脚网表双向对账]
+    S --> SD
     B --> E[studio_server / bundler<br/>同类链路高亮 · 过关打卡 · 2x2找茬 · 虚拟DMM]
     A --> F[lceda_bridge<br/>%TEMP% 隔离副本 + 官方 lceda-pro --headless DRC]
     P[fc_catalog / fc_planner<br/>红黑榜选料 + 43脚0冲突引脚规划] --> G
     C --> G[Unified CLI & Python SDK<br/>jlc-xray-guard]
     D --> G
+    SD --> G
     F --> G
-    E --> H[桌面 / 平板浏览器<br/>实时审板或离线单文件 HTML]
+    E --> H[桌面 / 平板浏览器 / GitHub Pages<br/>零安装在线审板或离线单文件 HTML]
     G --> I[工程师脚本 / CI 门禁 / 任意 AI Agent<br/>零配置毫秒级终端调用]
 ```
 
