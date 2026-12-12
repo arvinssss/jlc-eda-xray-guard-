@@ -7,17 +7,24 @@
 //   - Hard-Enforceable QFN Via-Shelf Mode (when w_via_shelf >= 10000 -> drives QFN shelf violations to 0!)
 //   - True Incremental Per-Net MST + AVX-512 Crossings + 96 us Pocket Legalizer + 2-Stage Clang 23.1.3 PGO
 
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
 #include <immintrin.h>
+#endif
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#define EXPORT extern "C" __declspec(dllexport)
+#else
+#define EXPORT extern "C" __attribute__((visibility("default")))
+#endif
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <thread>
 #include <vector>
-
-#define EXPORT extern "C" __declspec(dllexport)
 
 namespace {
 
@@ -1594,8 +1601,12 @@ void run_sa_chain(const PlacerCtx& ctx, int chain_id, int iters, uint64_t seed,
                   const float* init_x, const float* init_y,
                   const int32_t* init_rot, const int32_t* init_lyr,
                   ChainResult& res) {
+#ifdef _WIN32
     DWORD_PTR mask = static_cast<DWORD_PTR>(1ULL) << ((chain_id % 6) * 2);
     SetThreadAffinityMask(GetCurrentThread(), mask);
+#else
+    (void)chain_id;
+#endif
 
     WorkerState st;
     init_worker_state(ctx, st, init_x, init_y, init_rot, init_lyr);
@@ -1876,10 +1887,8 @@ void run_sa_chain(const PlacerCtx& ctx, int chain_id, int iters, uint64_t seed,
 }
 
 inline double now_ms() {
-    LARGE_INTEGER freq, cnt;
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&cnt);
-    return (static_cast<double>(cnt.QuadPart) * 1000.0) / static_cast<double>(freq.QuadPart);
+    using clock = std::chrono::steady_clock;
+    return std::chrono::duration<double, std::milli>(clock::now().time_since_epoch()).count();
 }
 
 } // namespace

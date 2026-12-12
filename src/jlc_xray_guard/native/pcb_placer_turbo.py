@@ -8,11 +8,20 @@ from typing import Any
 
 def find_placer_lib() -> pathlib.Path | None:
     import os
+    import sys
+
     env = os.environ.get("JLC_PLACER_TURBO_LIB")
-    cands = ([pathlib.Path(env)] if env else []) + [
-        pathlib.Path(__file__).resolve().parents[3] / "native" / "build" / "pcb_placer_turbo.dll",
-        pathlib.Path(__file__).resolve().parent / "pcb_placer_turbo.dll",
+    ext_order = [".dll", ".so", ".dylib"] if sys.platform == "win32" else (
+        [".dylib", ".so", ".dll"] if sys.platform == "darwin" else [".so", ".dylib", ".dll"]
+    )
+    cands: list[pathlib.Path] = [pathlib.Path(env)] if env else []
+    roots = [
+        pathlib.Path(__file__).resolve().parents[3] / "native" / "build",
+        pathlib.Path(__file__).resolve().parent,
     ]
+    for root in roots:
+        for ext in ext_order:
+            cands.append(root / f"pcb_placer_turbo{ext}")
     for c in cands:
         if c.is_file():
             return c

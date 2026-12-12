@@ -24,23 +24,25 @@
  *   4. 4-thread high-resolution 0.10mm 4-plane copper pour & morphological neck-down pre-audit (tb_audit_pours).
  *   5. Optional per-net-class clearance matrix (tb_set_net_clr).
  */
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
 #include <immintrin.h>
+#endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
 #define API extern "C" __declspec(dllexport)
 #else
-#define API extern "C"
+#define API extern "C" __attribute__((visibility("default")))
 #endif
 
 static constexpr int MAX_NL = 4;
@@ -132,14 +134,17 @@ static inline bool is_copper_layer(int lyr) noexcept {
     return (lyr == 1 || lyr == 2 || lyr == 15 || lyr == 16 || lyr == 17 || lyr == 18);
 }
 
-static inline bool in_vbat_l3_plane_c(double x, double y) noexcept {
-    if (x < 0.5 || x > 64.5 || y < 0.5 || y > 64.5) return false;
-    if (x >= 24.0 && x <= 41.0 && y < 21.2) return false;
+static inline bool in_vbat_l3_plane_c(double bw, double bh, double x, double y) noexcept {
+    if (x < 0.5 || x > bw - 0.5 || y < 0.5 || y > bh - 0.5) return false;
+    /* Preserve legacy 65x65 4-in-1 ESC L3 VBAT battery-entry slot cutout when matching 65x65 board */
+    if (std::abs(bw - 65.0) < 0.2 && std::abs(bh - 65.0) < 0.2) {
+        if (x >= 24.0 && x <= 41.0 && y < 21.2) return false;
+    }
     return true;
 }
 
-static inline bool in_full_gnd_plane_c(double x, double y) noexcept {
-    return (x >= 0.5 && x <= 64.5 && y >= 0.5 && y <= 64.5);
+static inline bool in_full_gnd_plane_c(double bw, double bh, double x, double y) noexcept {
+    return (x >= 0.5 && x <= bw - 0.5 && y >= 0.5 && y <= bh - 0.5);
 }
 
 static inline double pt_seg_dist2(double px, double py, double x1, double y1, double x2, double y2) noexcept {
@@ -1760,8 +1765,7 @@ struct RasterTask {
     int j_start, j_end;
 };
 
-static DWORD WINAPI raster_worker_fn(LPVOID arg) {
-    auto *rt = static_cast<RasterTask *>(arg);
+static void raster_worker_fn(RasterTask *rt) {
     const TurboBoard *tb = rt->tb;
     const int nl = rt->nl;
     const int32_t *layers = rt->layers;
@@ -2021,7 +2025,6 @@ static DWORD WINAPI raster_worker_fn(LPVOID arg) {
             }
         }
     }
-    return 0;
 }
 
 /* Pre-baked integer disk + DDA centerline footprint stamping (ZERO sqrt, ZERO double pt_seg_dist2!) */
@@ -3436,7 +3439,7 @@ struct alignas(64) SeedTask {
     int max_iters, verbose;
     double p_init, p_mult, p_max, h_inc;
     uint32_t seed;
-    volatile LONG *solved_flag;
+    std::atomic<int> *solved_flag;
     int best_pairs = (1 << 30);
     int iters_done = 0;
     std::vector<PFConf> best_cpts;
@@ -3444,8 +3447,7 @@ struct alignas(64) SeedTask {
     std::vector<PFDynJob> djobs;
 };
 
-static DWORD WINAPI seed_worker_fn(LPVOID arg) {
-    auto *st = static_cast<SeedTask *>(arg);
+static void seed_worker_fn(SeedTask *st) {
     const int n_jobs = st->n_jobs, nl = st->nl, nx = st->nx, ny = st->ny;
     const size_t n2d = st->n2d, n3d = st->n3d;
     const double inv_step = 1.0 / st->step;
@@ -3536,7 +3538,7 @@ static DWORD WINAPI seed_worker_fn(LPVOID arg) {
     const uint32_t hv_step_u16 = std::max(10u, static_cast<uint32_t>(std::llround(10.0 * st->h_inc * 100.0)));
 
     for (int idx = 0; idx < n_jobs; ++idx) {
-        if (*st->solved_flag) break;
+        if (st->solved_flag->load(std::memory_order_relaxed)) break;
         reroute_job(order[idx], p_fac, 12.0 * p_fac, 1.18, false);
     }
 
@@ -3546,9 +3548,9 @@ static DWORD WINAPI seed_worker_fn(LPVOID arg) {
     int best_pairs = cur_pairs;
     save_best();
     int stall = 0, it_done = 0;
-    if (cur_pairs == 0) InterlockedExchange(st->solved_flag, 1);
+    if (cur_pairs == 0) st->solved_flag->store(1, std::memory_order_relaxed);
 
-    for (int it = 1; it <= st->max_iters && cur_pairs > 0 && !(*st->solved_flag); ++it) {
+    for (int it = 1; it <= st->max_iters && cur_pairs > 0 && !st->solved_flag->load(std::memory_order_relaxed); ++it) {
         it_done = it;
         uint32_t he3 = ++cur_ep3; if (he3 == 0) { std::fill(ep3.begin(), ep3.end(), 0u); he3 = ++cur_ep3; }
         uint32_t he2 = ++cur_ep2; if (he2 == 0) { std::fill(ep2.begin(), ep2.end(), 0u); he2 = ++cur_ep2; }
@@ -3633,24 +3635,24 @@ static DWORD WINAPI seed_worker_fn(LPVOID arg) {
             }
         }
         for (int idx = 0; idx < n_act; ++idx) {
-            if (*st->solved_flag) break;
+            if (st->solved_flag->load(std::memory_order_relaxed)) break;
             reroute_job(order[idx], p_fac, 12.0 * p_fac, wh, false);
         }
-        if (*st->solved_flag) break;
+        if (st->solved_flag->load(std::memory_order_relaxed)) break;
 
         cur_pairs = pf_eval_conflicts_exact(st->tb, st->layers, n_jobs, jobs, djobs,
                                             st->clr_check, st->v_clr_check, static_clr_gate, st->v_dia, st->v_hole, cpts, cj);
         if (cur_pairs < best_pairs) {
             best_pairs = cur_pairs; stall = 0;
             save_best();
-            if (best_pairs == 0) InterlockedExchange(st->solved_flag, 1);
+            if (best_pairs == 0) st->solved_flag->store(1, std::memory_order_relaxed);
         } else {
             ++stall;
         }
     }
 
     /* Simultaneous Neighborhood Cluster Hard-Obstacle Rip-Up & Multi-Order Polish if <= 16 conflicts remain */
-    if (best_pairs > 0 && best_pairs <= 16 && !(*st->solved_flag)) {
+    if (best_pairs > 0 && best_pairs <= 16 && !st->solved_flag->load(std::memory_order_relaxed)) {
         restore_best();
         std::fill(occ_t.begin(), occ_t.end(), 0u);
         std::fill(occ_v.begin(), occ_v.end(), 0u);
@@ -3687,7 +3689,7 @@ static DWORD WINAPI seed_worker_fn(LPVOID arg) {
                 snap[ci] = {dj.segs, dj.hvias, dj.routed, dj.pbx0, dj.pbx1, dj.pby0, dj.pby1};
             }
             std::vector<int> clu_ord(cluster.begin(), cluster.end());
-            for (int attempt = 0; attempt < 8 && best_pairs > 0 && !(*st->solved_flag); ++attempt) {
+            for (int attempt = 0; attempt < 8 && best_pairs > 0 && !st->solved_flag->load(std::memory_order_relaxed); ++attempt) {
                 // Unstamp ALL cluster jobs simultaneously so mutually blocking pairs can freely swap lanes!
                 for (int k : cluster) {
                     if (djobs[k].routed) {
@@ -3746,7 +3748,7 @@ static DWORD WINAPI seed_worker_fn(LPVOID arg) {
                             const PFDynJob &dj = djobs[cluster[ci]];
                             snap[ci] = {dj.segs, dj.hvias, dj.routed, dj.pbx0, dj.pbx1, dj.pby0, dj.pby1};
                         }
-                        if (best_pairs == 0) InterlockedExchange(st->solved_flag, 1);
+                        if (best_pairs == 0) st->solved_flag->store(1, std::memory_order_relaxed);
                     }
                 }
                 if (!accepted) {
@@ -3915,7 +3917,6 @@ static DWORD WINAPI seed_worker_fn(LPVOID arg) {
         djobs[j].t_cells.clear(); djobs[j].t_cells.shrink_to_fit();
         djobs[j].v_cells.clear(); djobs[j].v_cells.shrink_to_fit();
     }
-    return 0;
 }
 
 API int32_t tb_pf_solve_parallel(
@@ -4010,7 +4011,8 @@ API int32_t tb_pf_solve_parallel(
     const int n_phys = clampi(n_threads > 0 ? n_threads : PHYS_CORES_DEFAULT, 1, MAX_THREADS);
     int n_rth = std::min(n_phys, n_jobs);
     RasterTask rtasks[MAX_THREADS];
-    HANDLE rhandles[MAX_THREADS];
+    std::vector<std::thread> rthreads;
+    rthreads.reserve(static_cast<size_t>(n_rth));
     int chunk = (n_jobs + n_rth - 1) / n_rth, launched = 0;
     for (int t = 0; t < n_rth; ++t) {
         int s = t * chunk, e = std::min(s + chunk, n_jobs);
@@ -4019,19 +4021,16 @@ API int32_t tb_pf_solve_parallel(
                             jobs, all_goals_xy, all_ko, all_lb_lyrs, all_lb_rects, all_lko_lyrs, all_lko_rects,
                             sjobs.data(), s, e};
         if (n_rth == 1) raster_worker_fn(&rtasks[0]);
-        else rhandles[launched] = CreateThread(nullptr, 0, raster_worker_fn, &rtasks[launched], 0, nullptr);
+        else rthreads.emplace_back(raster_worker_fn, &rtasks[launched]);
         ++launched;
     }
-    if (n_rth > 1 && launched > 0) {
-        WaitForMultipleObjects(static_cast<DWORD>(launched), rhandles, TRUE, INFINITE);
-        for (int t = 0; t < launched; ++t) CloseHandle(rhandles[t]);
-    }
+    for (auto &th : rthreads) th.join();
 
     auto disk_t_via = make_disk_mask(0.5 * v_dia + 0.5 * w_ref + clr + 0.012, step);
     auto disk_v_via = make_disk_mask(std::max(v_dia + v_clr, v_hole + 0.33) + 0.012, step);
 
-    /* Stage 2: Physical-Core-Pinned Parallel Multi-Seed Race */
-    volatile LONG solved_flag = 0;
+    /* Stage 2: Parallel Multi-Seed Race */
+    std::atomic<int> solved_flag{0};
     std::vector<SeedTask> stasks(static_cast<size_t>(n_seeds));
     for (int s = 0; s < n_seeds; ++s) {
         stasks[s].tb = tb; stasks[s].nl = nl; stasks[s].layers = layers;
@@ -4047,16 +4046,16 @@ API int32_t tb_pf_solve_parallel(
         stasks[s].seed = seeds[s]; stasks[s].solved_flag = &solved_flag;
     }
 
-    for (int base = 0; base < n_seeds && !solved_flag; base += n_phys) {
+    for (int base = 0; base < n_seeds && !solved_flag.load(std::memory_order_relaxed); base += n_phys) {
         int batch = std::min(n_seeds - base, n_phys);
         if (batch == 1) {
             seed_worker_fn(&stasks[base]);
         } else {
-            HANDLE sh[MAX_THREADS];
+            std::vector<std::thread> sthreads;
+            sthreads.reserve(static_cast<size_t>(batch));
             for (int k = 0; k < batch; ++k)
-                sh[k] = CreateThread(nullptr, 0, seed_worker_fn, &stasks[base + k], 0, nullptr);
-            WaitForMultipleObjects(static_cast<DWORD>(batch), sh, TRUE, INFINITE);
-            for (int k = 0; k < batch; ++k) CloseHandle(sh[k]);
+                sthreads.emplace_back(seed_worker_fn, &stasks[base + k]);
+            for (auto &th : sthreads) th.join();
         }
     }
 
@@ -4353,8 +4352,7 @@ struct alignas(64) AuditLayerTask {
     int cap_viols;
 };
 
-static DWORD WINAPI audit_layer_worker(LPVOID arg) {
-    auto *at = static_cast<AuditLayerTask *>(arg);
+static void audit_layer_worker(AuditLayerTask *at) {
     const TurboBoard *tb = at->tb;
     const double clr_min = at->clr_min;
     at->min_wall = 999.0;
@@ -4555,7 +4553,6 @@ static DWORD WINAPI audit_layer_worker(LPVOID arg) {
             }
         }
     }
-    return 0;
 }
 
 static void run_plane_floodfill(
@@ -4571,7 +4568,7 @@ static void run_plane_floodfill(
     for (int ix = 0; ix < nx; ++ix) {
         double x = ix * step_f; size_t col = static_cast<size_t>(ix) * static_cast<size_t>(ny);
         for (int iy = 0; iy < ny; ++iy) {
-            bool ok = is_vbat_u ? in_vbat_l3_plane_c(x, iy * step_f) : in_full_gnd_plane_c(x, iy * step_f);
+            bool ok = is_vbat_u ? in_vbat_l3_plane_c(tb->board_w, tb->board_h, x, iy * step_f) : in_full_gnd_plane_c(tb->board_w, tb->board_h, x, iy * step_f);
             if (!ok) out_blk[col + iy] = 1;
         }
     }
@@ -4702,8 +4699,7 @@ struct PourTask {
     CPourAudit out;
 };
 
-static DWORD WINAPI pour_worker_fn(LPVOID arg) {
-    auto *pt = static_cast<PourTask *>(arg);
+static void pour_worker_fn(PourTask *pt) {
     std::vector<uint8_t> blk, vis;
     int nx = 0, ny = 0;
     run_plane_floodfill(pt->tb, pt->layer, pt->net_id, pt->is_vbat_u, pt->step_mm, pt->pour_clr, blk, vis, nx, ny);
@@ -4776,7 +4772,6 @@ static DWORD WINAPI pour_worker_fn(LPVOID arg) {
     }
 
     pt->out = {pt->layer, pt->net_id, tot_v, disc_v, neck_disc, static_cast<double>(area_cells) * pt->step_mm * pt->step_mm};
-    return 0;
 }
 
 API int32_t tb_audit_pours(
@@ -4791,11 +4786,10 @@ API int32_t tb_audit_pours(
         {tb, 18, gnd_net_id,  false, step_mm, pour_clr, min_neck_mm, {}},
         {tb,  2, gnd_net_id,  false, step_mm, pour_clr, min_neck_mm, {}},
     };
-    HANDLE h[4];
-    for (int i = 0; i < 4; ++i) h[i] = CreateThread(nullptr, 0, pour_worker_fn, &tasks[i], 0, nullptr);
-    WaitForMultipleObjects(4, h, TRUE, INFINITE);
+    std::thread th[4];
+    for (int i = 0; i < 4; ++i) th[i] = std::thread(pour_worker_fn, &tasks[i]);
     for (int i = 0; i < 4; ++i) {
-        CloseHandle(h[i]);
+        th[i].join();
         out_4_pours[i] = tasks[i].out;
     }
     return 0;
@@ -4823,7 +4817,7 @@ static int count_net_islands_impl(
         const CPad &p = tb->pads[static_cast<size_t>(sub_pads[i])];
         if (use_gnd_plane && p.layer == 12) uf_uni(par.data(), i, PLANE);
         else if (use_vbat_plane && p.layer == 12) {
-            bool ok = l3_vis ? grid_pt_conn(l3_vis, l3_nx, l3_ny, p.x, p.y, 0.25, 1) : in_vbat_l3_plane_c(p.x, p.y);
+            bool ok = l3_vis ? grid_pt_conn(l3_vis, l3_nx, l3_ny, p.x, p.y, 0.25, 1) : in_vbat_l3_plane_c(tb->board_w, tb->board_h, p.x, p.y);
             if (ok) uf_uni(par.data(), i, PLANE);
         }
         for (int j = 0; j < nv; ++j) {
@@ -4852,7 +4846,7 @@ static int count_net_islands_impl(
         const CVia &v = tb->vias[static_cast<size_t>(vi[j])];
         if (use_gnd_plane) uf_uni(par.data(), NP + j, PLANE);
         else if (use_vbat_plane) {
-            bool ok = l3_vis ? grid_pt_conn(l3_vis, l3_nx, l3_ny, v.x, v.y, 0.25, 1) : in_vbat_l3_plane_c(v.x, v.y);
+            bool ok = l3_vis ? grid_pt_conn(l3_vis, l3_nx, l3_ny, v.x, v.y, 0.25, 1) : in_vbat_l3_plane_c(tb->board_w, tb->board_h, v.x, v.y);
             if (ok) uf_uni(par.data(), NP + j, PLANE);
         }
         for (int k = 0; k < nl; ++k) {
@@ -4930,13 +4924,13 @@ API int32_t tb_audit_board(
 
     static constexpr int TASKS[5] = {0, 1, 2, 16, 17};
     AuditLayerTask tasks[5];
-    HANDLE handles[5];
+    std::thread threads[5];
     int per_cap = max_viols > 0 ? max_viols : 1024;
     for (int t = 0; t < 5; ++t) {
         tasks[t].tb = tb; tasks[t].target_layer = TASKS[t];
         tasks[t].clr_min = clr_min; tasks[t].check_fills_vs_all = check_fills_vs_all;
         tasks[t].min_wall = 999.0; tasks[t].cap_viols = per_cap;
-        handles[t] = CreateThread(nullptr, 0, audit_layer_worker, &tasks[t], 0, nullptr);
+        threads[t] = std::thread(audit_layer_worker, &tasks[t]);
     }
 
     /* Main thread runs L3 VBAT flood-fill + 161-net Union-Find concurrently on core #6! */
@@ -4984,10 +4978,9 @@ API int32_t tb_audit_board(
     }
     if (out_n_unconn) *out_n_unconn = n_unc;
 
-    WaitForMultipleObjects(5, handles, TRUE, INFINITE);
     int total_v = 0; double min_w = 999.0;
     for (int t = 0; t < 5; ++t) {
-        CloseHandle(handles[t]);
+        threads[t].join();
         if (tasks[t].min_wall < min_w) min_w = tasks[t].min_wall;
         for (const CAuditViol &v : tasks[t].viols)
             if (total_v < max_viols) out_viols[total_v++] = v;
