@@ -135,12 +135,7 @@ static inline bool is_copper_layer(int lyr) noexcept {
 }
 
 static inline bool in_vbat_l3_plane_c(double bw, double bh, double x, double y) noexcept {
-    if (x < 0.5 || x > bw - 0.5 || y < 0.5 || y > bh - 0.5) return false;
-    /* Preserve legacy 65x65 4-in-1 ESC L3 VBAT battery-entry slot cutout when matching 65x65 board */
-    if (std::abs(bw - 65.0) < 0.2 && std::abs(bh - 65.0) < 0.2) {
-        if (x >= 24.0 && x <= 41.0 && y < 21.2) return false;
-    }
-    return true;
+    return (x >= 0.5 && x <= bw - 0.5 && y >= 0.5 && y <= bh - 0.5);
 }
 
 static inline bool in_full_gnd_plane_c(double bw, double bh, double x, double y) noexcept {

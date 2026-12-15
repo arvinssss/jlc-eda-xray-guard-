@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B%20核心零依赖-38BDF8?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+ Zero Deps" />
   <img src="https://img.shields.io/badge/C%2B%2B20-跨平台%20SIMD%20(3.5ms)-F97316?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++20 SIMD" />
   <img src="https://img.shields.io/badge/EasyEDA%20Pro-v4.1%20活体双向联动-0EA5E9?style=for-the-badge" alt="EasyEDA Pro v4.1 Live Sync" />
-  <img src="https://img.shields.io/badge/Tests-55%2F55%20Passing-22C55E?style=for-the-badge" alt="55/55 Passing" />
+  <img src="https://img.shields.io/badge/Tests-57%2F57%20Passing-22C55E?style=for-the-badge" alt="57/57 Passing" />
   <img src="https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge" alt="MIT License" />
 </p>
 
@@ -68,7 +68,7 @@ flowchart LR
 | 研发阶段 | 核心工程挑战 | 对应模块与命令 | 基准板卡实测指标 |
 | :--- | :--- | :--- | :--- |
 | **1️⃣ 原理图与查料** | 原理图改引脚后漏同步 PCB；同引脚重复焊盘网络冲突；AI 编写脚本误用不存在的 `eda.*` API | `schdiff`（直读 `.esch2` 逐脚对账）<br/>`lcsc`（立创真料查询）· `lint`（API 静态校验） | **0.45 s** 完成 5 页原理图 **841 脚**逐脚核验；**5 ms** 离线拦截虚构 API |
-| **2️⃣ 正向布局与卓越度门禁** | 高密板摆件撞件、主控朝向摆反引发绕线死锁、差分/ESD 反折与内层参考面切碎 | `layout-check`（L1/L2 纯黄框 + `push` 向量）<br/>`quality`（6 维卓越度审查 · **严禁局部修补，不过关重头来**） | 黄金 6 层板实测 **`97.6/100 (S)`** 放行；结构性烂板毫秒判 **`REBUILD_FROM_ZERO`** 熔断 |
+| **2️⃣ 正向布局与卓越度门禁** | 高密板摆件撞件、主控朝向摆反引发绕线死锁、差分/ESD 反折与内层参考面切碎 | `layout-check`（L1/L2 纯黄框 + `push` 向量）<br/>`quality`（6 维卓越度审查 · 与 `layout-check` 严格一致，不过关熔断重头来） | `buck` 全项 **`100.0 (S)`** 放行；6 层电调纯走线 **`97.4 (S)`**；结构烂板 **`< 1.2 s`** 判 `REBUILD_FROM_ZERO` |
 | **3️⃣ 15 道离线硬门禁** | 物理断铜孤岛、异网短路、高压/电源轨间距不足、钻孔干涉、90°/锐角/窄线/盘中孔、0-DRC 多路错连 | `audit`（15 道规则 + 9 项板厂阈值覆盖）<br/>`iso`（6-Hop 同构）· `native-audit`（C++20 核） | 完整恢复 **315 根**热焊盘辐条；6 层 255 件全检 **`< 0.5 s`**（C++20 连续间距 **`3.5 ms`**） |
 | **4️⃣ 多物理场与透视** | 内层铜皮压降与温升难预估；地平面跨分割 EMI 难量化；发厂前缺乏可视化透视与冷态测板 | `sim`（2.5D 热 / 2D FDTD / Laplace 压降 / LTspice）<br/>`report` / `view3d` / `bundle` / 虚拟万用表 | 电源板热求解能量误差 **`0.0%`**（加 18 热孔结温 `162.4°C → 98.3°C`）；跨分割 EMI 量化 **`+14.2 dB`** |
 | **5️⃣ 嘉立创活体联动** | 离线报告与 EDA 画布割裂；审板看线频繁开关铺铜；丝印重叠手动整理繁琐；发厂前多步骤易漏项 | `studio`（双向实时同步）<br/>`do`（自然语言直控 5 项官方 API 自动化）· `pack` | 标红错件/分屏/X 光单层/丝印理顺均在 **`2–3 s`** 完成；10 秒完成投板前全栈总闸门裁决 |
@@ -327,7 +327,7 @@ sim = run_multiphysics_sim("examples/buck_40v3a_module", output_html="out/sim_la
 | T4 | 正向布局纯黄框门禁 + 正交 `push` 向量（含高密板加速） | `jlc-xray-guard layout-check examples/buck_40v3a_module --json` | `buck` 16 件 `PASS`；255 件高密板 `< 0.5 s`；碰撞样板精确吐出 `push` 向量 | ✅ |
 | T5 | 4 求解器多物理场仿真 + 零外链网页实验室 | `jlc-xray-guard sim examples/buck_40v3a_module -o out/sim.html` | 热/电磁/压降/LTspice 全通，能量误差 `0.0%`，外部 CDN 为 `0` | ✅ |
 | T6 | 嘉立创 v4.1 活体双向同步 + 5 项官方 API 自动化 + 安全红线 | `jlc-xray-guard do "看看 3D 视图" --project examples/buck_40v3a_module --dry-run` | 标错/分屏/X光/丝印/总闸门全通；自动布线指令稳定拦截（exit `2` / HTTP `403`） | ✅ |
-| T7 | 零外链可视化导出 + C++20 加速核 + 6 维卓越度审查 + 55 项单测 | `python -m unittest discover -s tests -v` | **55/55 全绿**（涵盖 15 关门禁、6 维卓越度与重头来熔断、双向同步与 5 项活体引擎） | ✅ |
+| T7 | 零外链可视化导出 + C++20 加速核 + 6 维卓越度审查 + 57 项单测 | `python -m unittest discover -s tests -v` | **57/57 全绿**（涵盖 15 关门禁、6 维卓越度一致性、无 `scipy` 优雅降级、双向同步与 5 项活体引擎） | ✅ |
 
 - **开源协议**：[MIT License](./LICENSE)
 - **工程免责声明**：本工具提供的离线门禁、同构证明、布局校验、多物理场数值仿真、虚拟万用表及活体自动化均为辅助工程审计手段；**生产发厂前仍须以嘉立创 EDA 官方原生 DRC 与打样实测结果为准**。

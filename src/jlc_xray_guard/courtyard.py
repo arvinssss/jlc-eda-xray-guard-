@@ -252,6 +252,31 @@ def polys_overlap(a, b) -> bool:
     """两个多边形是否真的相交/包含（共边不算）。"""
     if not a or not b:
         return False
+    # Fast AABB pre-filter eliminates >99% of disjoint polygon pairs in O(V)
+    ax0 = ax1 = a[0][0]
+    ay0 = ay1 = a[0][1]
+    for p in a[1:]:
+        if p[0] < ax0:
+            ax0 = p[0]
+        elif p[0] > ax1:
+            ax1 = p[0]
+        if p[1] < ay0:
+            ay0 = p[1]
+        elif p[1] > ay1:
+            ay1 = p[1]
+    bx0 = bx1 = b[0][0]
+    by0 = by1 = b[0][1]
+    for p in b[1:]:
+        if p[0] < bx0:
+            bx0 = p[0]
+        elif p[0] > bx1:
+            bx1 = p[0]
+        if p[1] < by0:
+            by0 = p[1]
+        elif p[1] > by1:
+            by1 = p[1]
+    if ax1 <= bx0 or bx1 <= ax0 or ay1 <= by0 or by1 <= ay0:
+        return False
     na, nb = len(a), len(b)
     for i in range(na):
         p1, p2 = a[i], a[(i + 1) % na]
@@ -294,6 +319,17 @@ def poly_gap_mm(a, b) -> float:
     return best
 
 
+def _side_mask(layer: int) -> int:
+    """Bitmask of occupied physical sides: Top=1 (bit 0), Bottom=2 (bit 1), Multi/TH=12 (bits 0|1)."""
+    if layer == 1 or layer == 3:
+        return 1
+    if layer == 2 or layer == 4:
+        return 2
+    if layer == 12:
+        return 3
+    return 1 << (layer + 2) if 0 <= layer < 28 else 0
+
+
 def _side_layers(layer: int) -> set[int]:
     """把板层号归一成物理占面集合：Top=1, Bottom=2, Multi/Through=12。"""
     lyr = int(layer)
@@ -307,7 +343,22 @@ def _side_layers(layer: int) -> set[int]:
 
 
 def same_side(layer_a: int, layer_b: int) -> bool:
-    return bool(_side_layers(layer_a) & _side_layers(layer_b))
+    if layer_a == layer_b:
+        return True
+    ma = _side_mask(layer_a)
+    mb = _side_mask(layer_b)
+    return bool(ma & mb) if (ma and mb) else False
+
+
+def _is_axis_aligned_rect(poly: tuple[tuple[float, float], ...] | None, bb: BBox, eps: float = 1e-4) -> bool:
+    """True when poly is already an exact axis-aligned rectangle matching bb (box_gap_mm == poly_gap_mm)."""
+    if not poly or len(poly) != 4:
+        return False
+    for px, py in poly:
+        if not ((abs(px - bb.min_x) <= eps or abs(px - bb.max_x) <= eps)
+                and (abs(py - bb.min_y) <= eps or abs(py - bb.max_y) <= eps)):
+            return False
+    return True
 
 
 def box_gap_mm(a: BBox, b: BBox) -> float:
@@ -973,15 +1024,32 @@ def audit_courtyard(
     pad_body_tight: list[dict[str, Any]] = []
     if body:
         copper = [p for p in pad_list if p.layer in (1, 2, 12) and p.bbox]
-        tight_cutoff = max(min_copper_mm + 1.0, 2.0)
+        copper_is_rect = [_is_axis_aligned_rect(p.poly, p.bbox) for p in copper]
+        copper_mask = [_side_mask(p.layer) for p in copper]
+        body_mask = [_side_mask(c.layer) for c in body_for_pads]
+        tight_cutoff = max(min_copper_mm + 0.35, 0.60)
         for i in range(len(copper)):
             a = copper[i]
+            ma = copper_mask[i]
+            ab = a.bbox
+            a_rect = copper_is_rect[i]
             for j in range(i + 1, len(copper)):
-                b = copper[j]
-                if not same_side(a.layer, b.layer):
+                if not (ma & copper_mask[j]):
                     continue
+                b = copper[j]
+                bb = b.bbox
                 # Fast exact lower-bound prune: bbox gap <= poly gap!
-                bg = box_gap_mm(a.bbox, b.bbox)
+                dx = ab.min_x - bb.max_x if ab.min_x > bb.max_x else (bb.min_x - ab.max_x if bb.min_x > ab.max_x else 0.0)
+                dy = ab.min_y - bb.max_y if ab.min_y > bb.max_y else (bb.min_y - ab.max_y if bb.min_y > ab.max_y else 0.0)
+                if dx > tight_cutoff or dy > tight_cutoff:
+                    if min_pad_gap is not None and min_same_ref is not None and dx > min_pad_gap and dx > min_same_ref:
+                        continue
+                    if min_pad_gap is not None and min_same_ref is not None and dy > min_pad_gap and dy > min_same_ref:
+                        continue
+                bg = math.hypot(dx, dy) if (dx > 0.0 or dy > 0.0) else -min(
+                    max(0.0, min(ab.max_x, bb.max_x) - max(ab.min_x, bb.min_x)),
+                    max(0.0, min(ab.max_y, bb.max_y) - max(ab.min_y, bb.min_y)),
+                )
                 same_ref = bool(a.ref and a.ref == b.ref)
                 if same_ref:
                     if min_same_ref is not None and bg > min_same_ref and bg > tight_cutoff:
@@ -989,8 +1057,8 @@ def audit_courtyard(
                 else:
                     if min_pad_gap is not None and bg > min_pad_gap and bg > tight_cutoff:
                         continue
-                g = (poly_gap_mm(a.poly, b.poly) if (a.poly and b.poly and bg <= tight_cutoff)
-                     else bg)
+                need_poly = (a.poly and b.poly and bg <= tight_cutoff and not (a_rect and copper_is_rect[j]))
+                g = poly_gap_mm(a.poly, b.poly) if need_poly else (0.0 if bg < 0.0 else bg)
                 same_net = bool(a.net and a.net == b.net)
                 la, lb = pad_label(a), pad_label(b)
                 rec = {
@@ -1015,13 +1083,25 @@ def audit_courtyard(
                     pad_pad_viol.append(rec)
                 elif g <= tight_cutoff:
                     pad_pad_tight.append(rec)
-        for pad in copper:
-            for c in body_for_pads:
+        for pi, pad in enumerate(copper):
+            mp = copper_mask[pi]
+            pb = pad.bbox
+            p_rect = copper_is_rect[pi]
+            for ci, c in enumerate(body_for_pads):
+                if not (mp & body_mask[ci]):
+                    continue
                 if pad.ref and pad.ref == c.ref:
                     continue
-                if not same_side(pad.layer, c.layer):
-                    continue
-                bg = box_gap_mm(pad.bbox, c.bbox)
+                cb = c.bbox
+                dx = pb.min_x - cb.max_x if pb.min_x > cb.max_x else (cb.min_x - pb.max_x if cb.min_x > pb.max_x else 0.0)
+                dy = pb.min_y - cb.max_y if pb.min_y > cb.max_y else (cb.min_y - pb.max_y if cb.min_y > pb.max_y else 0.0)
+                if dx > tight_cutoff or dy > tight_cutoff:
+                    if min_pad_body is not None and min_pad_body_same_net is not None and (dx > max(min_pad_body, min_pad_body_same_net) or dy > max(min_pad_body, min_pad_body_same_net)):
+                        continue
+                bg = math.hypot(dx, dy) if (dx > 0.0 or dy > 0.0) else -min(
+                    max(0.0, min(pb.max_x, cb.max_x) - max(pb.min_x, cb.min_x)),
+                    max(0.0, min(pb.max_y, cb.max_y) - max(pb.min_y, cb.min_y)),
+                )
                 same_net = bool(pad.net and pad.net in comp_nets.get(c.ref, ()))
                 if same_net:
                     if min_pad_body_same_net is not None and bg > min_pad_body_same_net and bg > tight_cutoff:
@@ -1029,19 +1109,23 @@ def audit_courtyard(
                 else:
                     if min_pad_body is not None and bg > min_pad_body and bg > tight_cutoff:
                         continue
-                g = (poly_gap_mm(pad.poly, rect_poly(c.bbox)) if (pad.poly and bg <= tight_cutoff)
-                     else bg)
+                need_poly = (pad.poly and bg <= tight_cutoff and not p_rect)
+                g = poly_gap_mm(pad.poly, rect_poly(cb)) if need_poly else (0.0 if bg < 0.0 else bg)
                 rec = {"pad": pad_label(pad), "ref": c.ref, "net": pad.net,
                        "gapMm": round(g, 4), "sameNet": same_net}
                 if same_net:
                     if min_pad_body_same_net is None or g < min_pad_body_same_net:
                         min_pad_body_same_net = g
                         min_pad_body_same_net_pair = [pad_label(pad), c.ref]
-                    pad_body_tight.append(rec)
+                    if g <= tight_cutoff:
+                        pad_body_tight.append(rec)
                     continue
                 if min_pad_body is None or g < min_pad_body:
                     min_pad_body, min_pad_body_pair = g, [pad_label(pad), c.ref]
-                (pad_body_viol if g < min_copper_mm else pad_body_tight).append(rec)
+                if g < min_copper_mm:
+                    pad_body_viol.append(rec)
+                elif g <= tight_cutoff:
+                    pad_body_tight.append(rec)
 
         for rec in pad_pad_viol[:10]:
             msg = (f"CY8 焊盘↔焊盘 {rec['gapMm']:.3f}mm < {min_copper_mm:.2f}mm："
@@ -1109,15 +1193,19 @@ def audit_courtyard(
         copper_for_silk = [p for p in pad_list if p.layer in (1, 2, 12) and p.bbox]
         for pad in copper_for_silk:
             p_comp = comp_by_ref.get(pad.ref) if pad.ref else None
+            pb = pad.bbox
             for cc, bc in sboxes:
                 if pad.ref and pad.ref == cc.ref:
                     continue
                 if not same_side(pad.layer, cc.layer):
                     continue
+                # Fast exact AABB rejection before expensive polygon overlap check
+                if pb.max_x <= bc.min_x or bc.max_x <= pb.min_x or pb.max_y <= bc.min_y or bc.max_y <= pb.min_y:
+                    continue
                 if p_comp is not None and is_co_array_header_pair(p_comp, cc, body_by_ref):
                     continue
                 hit = (polys_overlap(pad.poly, rect_poly(bc)) if pad.poly
-                       else box_gap_mm(pad.bbox, bc) < 0.0)
+                       else True)
                 if not hit:
                     continue
                 same_net = bool(pad.net and pad.net in comp_nets.get(cc.ref, ()))

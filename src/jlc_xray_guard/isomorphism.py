@@ -8,6 +8,7 @@ G/D/S terminal, up to `max_depth` passive hops) independent of routing length.
 """
 from __future__ import annotations
 
+import fnmatch
 import re
 from collections import Counter
 from pathlib import Path
@@ -191,7 +192,21 @@ def verify_board_isomorphism(
 
             pin_token_num = f"{bkt['key']}.{pnum}"
             pin_token_name = f"{bkt['key']}.{pname}"
-            is_waived = (pin_token_num in allow) or (pin_token_name in allow)
+
+            def _is_pin_waived(member_ref: str) -> bool:
+                if not allow:
+                    return False
+                cands = (
+                    pin_token_num,
+                    pin_token_name,
+                    f"{member_ref}.{pnum}",
+                    f"{member_ref}.{pname}",
+                )
+                for pat in allow:
+                    for tok in cands:
+                        if tok == pat or fnmatch.fnmatchcase(tok, pat):
+                            return True
+                return False
 
             for ch, ref, net, xy, edges, _sig in ch_edges:
                 ged, miss, ext = multiset_ged(edges, consensus_edges)
@@ -207,7 +222,7 @@ def verify_board_isomorphism(
                         "missing": miss,
                         "extra": ext,
                     }
-                    if is_waived:
+                    if _is_pin_waived(ref):
                         waived_findings.append(rec)
                     else:
                         fatal_findings.append(rec)

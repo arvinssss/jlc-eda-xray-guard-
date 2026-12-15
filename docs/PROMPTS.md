@@ -10,7 +10,7 @@
 请阅读仓库根目录的 AGENTS.md 与 README.md，帮我完成 jlc-eda-xray-guard 的本地配置与自检：
 1. 检查 Python 版本（>=3.10）并以可编辑模式安装（或配置 PYTHONPATH=src）；
 2. 运行 `jlc-xray-guard doctor` 汇报官方 lceda-pro CLI 与可选 C++20 原生内核状态；
-3. 运行 `python -m unittest discover -s tests -v`（Windows 用 `py -X utf8 -m unittest discover -s tests -v`）确认全部 55 项单测通过；
+3. 运行 `python -m unittest discover -s tests -v`（Windows 用 `py -X utf8 -m unittest discover -s tests -v`）确认全部 57 项单测通过；
 4. 用简洁表格输出环境状态与最常用的 6 条命令。
 ```
 

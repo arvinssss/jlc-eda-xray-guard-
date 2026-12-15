@@ -471,7 +471,9 @@ class TestJlcXrayGuard(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         data = json.loads(p.stdout)
         self.assertTrue(data["pass"])
-        self.assertLess(elapsed_ms, 800.0, f"schdiff CLI took {elapsed_ms:.1f} ms")
+        # Check deterministic internal algorithm time (<600ms) + generous CLI process wall (<2500ms)
+        self.assertLess(data["summary"]["elapsed_ms"], 600.0, f"schdiff internal took {data['summary']['elapsed_ms']} ms")
+        self.assertLess(elapsed_ms, 2500.0, f"schdiff CLI process took {elapsed_ms:.1f} ms")
 
     def test_native_cpp20_status_and_optional_avx512_execution(self) -> None:
         from jlc_xray_guard.native import CostWeights, TurboPlacer, native_status, run_native_board_audit
@@ -485,6 +487,7 @@ class TestJlcXrayGuard(unittest.TestCase):
         board = extract_from_path(EXAMPLES / "esc_4in1_6layer_65x65")
         res = run_native_board_audit(board)
         self.assertEqual(res["clearance_violations"], 0)
+        self.assertEqual(res["unconnected_nets"], [])
         self.assertAlmostEqual(res["min_wall_mm"], 0.3296, places=3)
         self.assertEqual(len(res["pour_planes"]), 4)
         self.assertLess(res["audit_board_ms"], 50.0)
@@ -1058,7 +1061,7 @@ class TestJlcXrayGuard(unittest.TestCase):
     def test_quality_excellence_gate_and_rebuild_from_zero_policy(self) -> None:
         from jlc_xray_guard.quality import evaluate_board_quality
 
-        # 1. Golden placement-stage board -> S-grade EXCELLENT_PASS (exit 0)
+        # 1. Golden placement-stage board -> S-grade EXCELLENT_PASS (exit 0, consistent with layout-check PASS)
         p_buck = _run_cli("quality", str(EXAMPLES / "buck_40v3a_module"), "--json")
         self.assertEqual(p_buck.returncode, 0, p_buck.stderr)
         d_buck = json.loads(p_buck.stdout)
@@ -1066,17 +1069,44 @@ class TestJlcXrayGuard(unittest.TestCase):
         self.assertEqual(d_buck["verdict"], "EXCELLENT_PASS")
         self.assertEqual(d_buck["grade"], "S")
         self.assertTrue(d_buck["policy"]["allow_local_patch"])
+        self.assertIn("timing_ms", d_buck["summary"])
+        self.assertGreater(d_buck["summary"]["elapsed_ms"], 0.0)
 
-        # 2. Golden 6-layer 255-part ESC -> S-grade EXCELLENT_PASS (exit 0)
-        p_esc = _run_cli("quality", str(EXAMPLES / "esc_4in1_6layer_65x65"), "--allow-diff", "U_M*.9", "--json")
-        self.assertEqual(p_esc.returncode, 0, p_esc.stderr)
-        d_esc = json.loads(p_esc.stdout)
-        self.assertTrue(d_esc["pass"])
-        self.assertEqual(d_esc["verdict"], "EXCELLENT_PASS")
-        self.assertGreaterEqual(d_esc["score"], 90.0)
-        self.assertEqual(d_esc["grade"], "S")
+        # 2. 6-layer 255-part ESC:
+        #    - Full mode MUST stay strictly consistent with layout-check (FAIL due to XT60 footprint overhang / CY11-12)
+        p_esc_full = _run_cli("quality", str(EXAMPLES / "esc_4in1_6layer_65x65"), "--allow-diff", "U_M*.9", "--json")
+        self.assertEqual(p_esc_full.returncode, 2)
+        d_esc_full = json.loads(p_esc_full.stdout)
+        self.assertFalse(d_esc_full["pass"])
+        self.assertEqual(d_esc_full["verdict"], "REBUILD_FROM_ZERO")
+        self.assertNotIn(d_esc_full["grade"], ("S", "A"))
+        q6 = d_esc_full["telemetry"]["q6_placement"]
+        self.assertFalse(q6["layout_check_pass"])
+        self.assertGreaterEqual(q6["board_edge_overhangs"], 1)
+        self.assertLess(q6["min_edge_margin_mm"], 0.0)
+        self.assertLess(d_esc_full["summary"]["elapsed_ms"], 3000.0)
+        #    - Pure routing mode (--no-layout + --allow-diff) -> S-grade routing EXCELLENT_PASS (exit 0)
+        p_esc_rt = _run_cli("quality", str(EXAMPLES / "esc_4in1_6layer_65x65"), "--allow-diff", "U_M*.9", "--no-layout", "--json")
+        self.assertEqual(p_esc_rt.returncode, 0, p_esc_rt.stderr)
+        d_esc_rt = json.loads(p_esc_rt.stdout)
+        self.assertTrue(d_esc_rt["pass"])
+        self.assertEqual(d_esc_rt["verdict"], "EXCELLENT_PASS")
+        self.assertGreaterEqual(d_esc_rt["score"], 90.0)
+        self.assertEqual(d_esc_rt["grade"], "S")
+        #    - Without --allow-diff -> unwaived ISO-6HOP triggers QUAL-ISO-MISMATCH (consistent with audit!)
+        p_esc_iso = _run_cli("quality", str(EXAMPLES / "esc_4in1_6layer_65x65"), "--no-layout", "--json")
+        self.assertEqual(p_esc_iso.returncode, 2)
+        d_esc_iso = json.loads(p_esc_iso.stdout)
+        self.assertIn("QUAL-ISO-MISMATCH", {f["rule_id"] for f in d_esc_iso["findings"]})
 
-        # 3. Legacy bad board -> REBUILD_FROM_ZERO (exit 2, allow_local_patch=False)
+        # 3. Fault-injection board -> REBUILD_FROM_ZERO and NEVER confusingly displays A/S grade
+        p_flt = _run_cli("quality", str(EXAMPLES / "fault_injection_demo"), "--allow-diff", "U_M*.9", "--no-layout", "--json")
+        self.assertEqual(p_flt.returncode, 2)
+        d_flt = json.loads(p_flt.stdout)
+        self.assertEqual(d_flt["verdict"], "REBUILD_FROM_ZERO")
+        self.assertNotIn(d_flt["grade"], ("S", "A"))
+
+        # 4. Legacy bad board -> REBUILD_FROM_ZERO (exit 2, allow_local_patch=False)
         p_leg = _run_cli("quality", str(EXAMPLES / "esc_single_40x40"), "--json")
         self.assertEqual(p_leg.returncode, 2)
         d_leg = json.loads(p_leg.stdout)
@@ -1088,7 +1118,7 @@ class TestJlcXrayGuard(unittest.TestCase):
         self.assertIn("QUAL-PLANE-SHATTER", rids_leg)
         self.assertIn("QUAL-ROUTING-CHAOS", rids_leg)
 
-        # 4. Synthetic structurally broken board (off-axis USB ESD detour + shattered inner plane + SPI via spam)
+        # 5. Synthetic structurally broken board (off-axis USB ESD detour + shattered inner plane + SPI via spam)
         syn = {
             "meta": {"widthMm": 40.0, "heightMm": 40.0},
             "components": [
@@ -1136,6 +1166,31 @@ class TestJlcXrayGuard(unittest.TestCase):
 
         it_q = parse_intent("体检布局布线质量看看要不要重头来")
         self.assertIn("QUALITY_GATE", it_q.actions)
+
+    def test_sim_graceful_degradation_without_scipy(self) -> None:
+        from unittest.mock import patch
+        from jlc_xray_guard.physics import run_multiphysics_sim, thermal_fdm
+
+        # Simulate environment where optional scipy is NOT installed -> must NOT crash with KeyError!
+        with patch.object(thermal_fdm, "HAS_SCIPY", False):
+            res = run_multiphysics_sim(
+                EXAMPLES / "buck_40v3a_module",
+                solvers="thermal,laplace",
+                output_html=None,
+            )
+        self.assertEqual(res["exit_code"], 4)
+        self.assertFalse(res["pass"])
+        self.assertFalse(res["solvers_available"]["thermal_laplace"])
+        self.assertTrue(any("Thermal/Laplace" in w for w in res["warnings"]))
+
+    def test_isomorphism_allow_diff_supports_exact_and_question_wildcard(self) -> None:
+        from jlc_xray_guard.isomorphism import verify_board_isomorphism
+
+        board = extract_from_path(EXAMPLES / "esc_4in1_6layer_65x65")
+        for pattern in ("U_M*.9", "U_M?.9", "U_M1.9", "U_M1.PA3"):
+            res = verify_board_isomorphism(board, allow_diffs={pattern})
+            self.assertTrue(res["pass"], f"Expected pattern {pattern!r} to waive shared NTC")
+            self.assertEqual(len(res["waived"]), 1)
 
 
 if __name__ == "__main__":

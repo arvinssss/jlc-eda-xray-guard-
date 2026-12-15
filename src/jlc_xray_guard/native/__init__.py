@@ -229,7 +229,7 @@ def run_native_board_audit(
             wall_min=wall_min,
             check_fills_vs_all=False,
             check_l3_vbat=bool(eff_pwr),
-            check_conn_all=True,
+            check_conn_all=bool(ctx.lines),
             gnd_net=eff_gnd,
             pwr_net=eff_pwr,
         )

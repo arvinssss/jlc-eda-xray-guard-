@@ -253,6 +253,11 @@ def run_thermal_comparison(
     geom: dict[str, Any] | None = None,
     geom_before: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if not HAS_SCIPY:
+        return {
+            "available": False,
+            "error": "缺少可选依赖 scipy/numpy（请运行 `pip install -e \".[physics]\"` 安装后启用热与拉普拉斯仿真）",
+        }
     g_cur = geom_before if geom_before is not None else geom
     vias_std = [
         (12.2, 13.6), (12.8, 13.6), (13.4, 13.6),
@@ -270,4 +275,7 @@ def run_thermal_comparison(
         "opt_1oz_dense_vias": solve_pcb_thermal_2layer(board_w, board_h, i_out_A=i_out_A, t_cu_um=35.0, layout="optimized", vias=vias_dense, geom=geom),
         "opt_2oz_dense_vias": solve_pcb_thermal_2layer(board_w, board_h, i_out_A=i_out_A, t_cu_um=70.0, layout="optimized", vias=vias_dense, geom=geom),
     }
+    if not all(v.get("available") and "metrics" in v for v in cases.values()):
+        first_err = next((v.get("error") for v in cases.values() if not v.get("available")), "thermal solver unavailable")
+        return {"available": False, "error": str(first_err)}
     return {"available": True, "i_out_A": i_out_A, "summary": {k: v["metrics"] for k, v in cases.items()}, "cases": cases}

@@ -1353,10 +1353,11 @@ def run_board_audit(
     allow_diffs: set[str] | None = None,
     max_depth: int = 6,
     thresholds: dict[str, float] | None = None,
+    board: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run unified deterministic offline audit (geometry + DFM + 6-hop isomorphism)."""
     t_start = time.perf_counter()
-    board = extract_from_path(project_path)
+    board = board if board is not None else extract_from_path(project_path)
     geom_diags = check_trace_geometry(board)
     mfg_diags = check_manufacturing_geometry(board, thresholds)
     iso = verify_board_isomorphism(board, allow_diffs=allow_diffs, max_depth=max_depth)

@@ -231,7 +231,7 @@ def _cmd_native_audit(args: argparse.Namespace) -> int:
         gnd_net=args.gnd_net,
         pwr_net=args.pwr_net,
     )
-    passed = res["clearance_violations"] == 0
+    passed = (res["clearance_violations"] == 0) and (len(res.get("unconnected_nets") or []) == 0)
     res["pass"] = passed
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -241,7 +241,8 @@ def _cmd_native_audit(args: argparse.Namespace) -> int:
             f"Pads: {res['primitives']['pads']} | Lines: {res['primitives']['lines']} | Vias: {res['primitives']['vias']}"
         )
         print(
-            f"  Clearance violations: {res['clearance_violations']} | Min via wall: {res['min_wall_mm']} mm | "
+            f"  Clearance violations: {res['clearance_violations']} | Unconnected nets: {len(res.get('unconnected_nets') or [])} | "
+            f"Min via wall: {res['min_wall_mm']} mm | "
             f"Board audit: {res['audit_board_ms']} ms | Pours ({len(res['pour_planes'])} planes): {res['audit_pours_ms']} ms"
         )
         print(f"NATIVE_AUDIT_PASS = {passed}")

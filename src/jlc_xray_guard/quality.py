@@ -40,7 +40,6 @@ _HS_SIGNAL_TOKENS = (
     "OSC", "XTAL", "I2C", "SCL", "SDA", "CAN", "ETH", "MIPI", "LVDS", "SD_",
     "QSP",
 )
-_BARE_PAD_FP_TOKENS = ("裸焊盘", "BARE_PAD", "PAD-TH", "TESTPAD", "SOLDERPAD")
 _INNER_LAYERS = {15, 16, 17, 18, 19, 20}
 _LAYER_LABELS = {
     1: "L1_Top",
@@ -594,16 +593,19 @@ def evaluate_board_quality(
             + rc["TOPO-SAME-NET-OVERLAP"]
             + rc["TOPO-UNPOURED-OUTLINE"]
         )
+        iso_errors = rc["ISO-6HOP"]
         chaos_total = hard_routing + soft_chaos
         telemetry["q5_routing_hygiene"] = {
             "hard_routing_errors": hard_routing,
             "soft_routing_warnings": soft_chaos,
             "chaos_total": chaos_total,
-            "iso_errors": rc["ISO-6HOP"],
+            "iso_errors": iso_errors,
             "breakdown": dict(sorted(rc.items())),
         }
         q5_score -= min(65.0, hard_routing * 6.5)
         q5_score -= min(35.0, soft_chaos * 0.9)
+        if iso_errors > 0:
+            q5_score -= min(40.0, iso_errors * 15.0)
         if rc["TOPO-UNCONNECTED-NET"] > 0 or rc["GEOM-CLEARANCE-SHORT"] > 0:
             q5_score = min(q5_score, 25.0)
         pillar_scores["Q5_routing_hygiene"] = round(max(0.0, q5_score), 1)
@@ -620,61 +622,77 @@ def evaluate_board_quality(
                 "and re-route cleanly on a verified floorplan.",
                 telemetry["q5_routing_hygiene"],
             ))
+        if iso_errors > 0:
+            findings.append(_make_finding(
+                "Q5", "QUAL-ISO-MISMATCH", "ERROR", True,
+                f"Unwaived multi-channel 6-Hop isomorphism mismatch(es): {iso_errors} fatal pin discrepancy(ies). "
+                "Confirm intentional shared peripherals via --allow-diff or fix channel wiring.",
+                "Audit replicated channel differences via `jlc-xray-guard iso` before trusting layout/routing.",
+                {"iso_errors": iso_errors},
+            ))
     else:
         pillar_scores["Q5_routing_hygiene"] = 100.0
 
     # ------------------------------------------------------------------
     # Q6: Placement Courtyard & Congestion (weight 10)
+    # Single source of truth: strictly consistent with `layout-check` (`courtyard.py`),
+    # zero hidden connector/footprint exemptions!
     # ------------------------------------------------------------------
     q6_score = 100.0
     if layout_result is not None:
         ld = layout_result.get("data") or {}
-        bare_pad_refs = {
-            str(c.get("ref") or "")
-            for c in comps
-            if any(tok in (str(c.get("fp") or "") + " " + str(c.get("fpFull") or "")).upper() for tok in _BARE_PAD_FP_TOKENS)
-        }
-        real_body_collisions = [
-            c for c in (ld.get("collisions") or [])
-            if str(c.get("a") or "") not in bare_pad_refs and str(c.get("b") or "") not in bare_pad_refs
-        ]
-        real_pad_pad = list(ld.get("padPadViolations") or [])
-        real_pad_body = [
-            c for c in (ld.get("padBodyViolations") or [])
-            if str(c.get("ref") or "") not in bare_pad_refs and float(c.get("gapMm", 0.0)) < -0.02
-        ]
-        real_edge_viols = [
+        body_collisions = list(ld.get("collisions") or [])
+        pad_pad_viols = list(ld.get("padPadViolations") or [])
+        pad_body_conflicts = list(ld.get("padBodyConflicts") or [])
+        edge_overhangs = [
             c for c in (ld.get("edgeViolations") or [])
-            if str(c.get("ref") or "") not in bare_pad_refs and float(c.get("minMarginMm", 0.0)) < 0.0
+            if float(c.get("minMarginMm", 0.0)) < 0.0
         ]
-        hard_place = len(real_body_collisions) + len(real_pad_pad) + len(real_pad_body) + len(real_edge_viols)
+        silk_box_viols = list(ld.get("silkBoxViolations") or [])
+        silk_box_pad_viols = list(ld.get("silkBoxPadViolations") or [])
+        hard_place = len(body_collisions) + len(pad_pad_viols) + len(pad_body_conflicts) + len(edge_overhangs)
+        silk_box_total = len(silk_box_viols) + len(silk_box_pad_viols)
+        layout_pass = bool(layout_result.get("pass"))
         tight_cnt = len(ld.get("tightGapsBbox") or [])
         congestion_ratio = tight_cnt / max(1, len(comps))
         telemetry["q6_placement"] = {
+            "layout_check_pass": layout_pass,
             "hard_placement_violations": hard_place,
-            "body_collisions": len(real_body_collisions),
-            "pad_pad_violations": len(real_pad_pad),
-            "pad_body_overlaps": len(real_pad_body),
-            "board_edge_overhangs": len(real_edge_viols),
-            "bare_pad_exempt_refs": sorted(bare_pad_refs),
+            "body_collisions": len(body_collisions),
+            "pad_pad_violations": len(pad_pad_viols),
+            "pad_body_conflicts": len(pad_body_conflicts),
+            "board_edge_overhangs": len(edge_overhangs),
+            "silk_box_violations": len(silk_box_viols),
+            "silk_box_pad_violations": len(silk_box_pad_viols),
             "tight_bbox_pairs": tight_cnt,
             "congestion_ratio": round(congestion_ratio, 2),
             "min_edge_margin_mm": ld.get("minEdgeMarginMm"),
         }
-        q6_score -= min(70.0, hard_place * 20.0)
+        q6_score -= min(75.0, hard_place * 15.0)
+        q6_score -= min(40.0, silk_box_total * 0.5)
         if congestion_ratio > 0.65:
             q6_score -= min(25.0, (congestion_ratio - 0.65) * 40.0)
         pillar_scores["Q6_placement"] = round(max(0.0, q6_score), 1)
         if hard_place > 0:
             findings.append(_make_finding(
                 "Q6", "QUAL-PLACEMENT-COLLISION", "ERROR", True,
-                f"Placement courtyard failure: {hard_place} hard physical collisions "
-                f"(body={len(real_body_collisions)}, pad-pad={len(real_pad_pad)}, "
-                f"pad-under-body={len(real_pad_body)}, edge-overhang={len(real_edge_viols)}).",
-                "DO NOT force routing onto colliding placement. Re-architect zone floorplan until layout-check passes with 0 hard collisions.",
+                f"Placement courtyard failure (consistent with layout-check): {hard_place} physical violations "
+                f"(body={len(body_collisions)}, pad-pad={len(pad_pad_viols)}, "
+                f"pad-under-body={len(pad_body_conflicts)}, edge-overhang={len(edge_overhangs)}; "
+                f"minEdgeMargin={ld.get('minEdgeMarginMm')}mm).",
+                "DO NOT force routing onto colliding placement or hide connector footprint conflicts. "
+                "Fix footprints / re-architect zone floorplan until `layout-check` passes with 0 hard violations.",
                 telemetry["q6_placement"],
             ))
-        elif congestion_ratio > 0.75:
+        if silk_box_total > 0:
+            findings.append(_make_finding(
+                "Q6", "QUAL-SILKBOX-COLLISION", "ERROR", True,
+                f"Placement silk-box failure (consistent with layout-check CY11/CY12): "
+                f"{len(silk_box_viols)} silk-box overlaps + {len(silk_box_pad_viols)} silk-box-on-pad violations.",
+                "Resolve footprint silk-box overlaps during placement stage (run `jlc-xray-guard layout-check`) before routing.",
+                telemetry["q6_placement"],
+            ))
+        if hard_place == 0 and silk_box_total == 0 and congestion_ratio > 0.75:
             findings.append(_make_finding(
                 "Q6", "QUAL-PLACEMENT-CONGESTION", "WARN", False,
                 f"High placement congestion: {tight_cnt} tight-bbox pairs across {len(comps)} parts (ratio {congestion_ratio:.2f}).",
@@ -689,6 +707,15 @@ def evaluate_board_quality(
     # ------------------------------------------------------------------
     if stage == "PLACEMENT_STAGE":
         weights = {"Q4_critical_spans": 0.45, "Q6_placement": 0.55}
+    elif layout_result is None:
+        # Pure routing-only evaluation (--no-layout): renormalize Q1..Q5 weights to sum to 1.0
+        weights = {
+            "Q1_signal_detour": 0.244,
+            "Q2_via_discipline": 0.156,
+            "Q3_plane_integrity": 0.222,
+            "Q4_critical_spans": 0.178,
+            "Q5_routing_hygiene": 0.200,
+        }
     else:
         weights = {
             "Q1_signal_detour": 0.22,
@@ -698,11 +725,13 @@ def evaluate_board_quality(
             "Q5_routing_hygiene": 0.18,
             "Q6_placement": 0.10,
         }
-    total_score = round(sum(pillar_scores[k] * w for k, w in weights.items()), 1)
-    grade = _grade_from_score(total_score)
+    raw_score = round(sum(pillar_scores[k] * w for k, w in weights.items()), 1)
     structural_fails = [f for f in findings if f["structural_fail"]]
 
-    passed = (total_score >= 80.0) and (len(structural_fails) == 0)
+    passed = (raw_score >= 80.0) and (len(structural_fails) == 0)
+    # Never display an A/S grade alongside a REBUILD_FROM_ZERO structural failure!
+    total_score = raw_score if passed else round(min(raw_score, 59.0), 1)
+    grade = _grade_from_score(total_score)
     if passed:
         verdict = "EXCELLENT_PASS"
         allow_local_patch = True
@@ -716,15 +745,17 @@ def evaluate_board_quality(
         allow_local_patch = False
         policy_action = "REBUILD_FROM_ZERO"
         policy_msg = (
-            f"布局或布线未通过卓越度门槛（{total_score:.1f}/100, {grade} 级，触发 {len(structural_fails)} 项结构性失败）。"
+            f"布局或布线未通过卓越度门槛（{total_score:.1f}/100 [原始加权 {raw_score:.1f}], {grade} 级，触发 {len(structural_fails)} 项结构性失败）。"
             "【硬规则：严禁局部修布局布线！】在烂底子上打补丁是工程大坑——请保留已冻结的原理图，"
             "清空当前 PCB 布局/布线重头来过：重新执行 P0/P1/P2 电气分级 → 芯片手册约束与主控朝向规划 → 分区四步审稿 → 干净走线。"
         )
 
+    eval_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     return {
         "schema_version": SCHEMA_VERSION,
         "pass": passed,
         "score": total_score,
+        "raw_score": raw_score,
         "grade": grade,
         "stage": stage,
         "verdict": verdict,
@@ -738,7 +769,9 @@ def evaluate_board_quality(
             "structural_fails": len(structural_fails),
             "warnings": sum(1 for f in findings if f["severity"] == "WARN"),
             "pillar_scores": pillar_scores,
-            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "raw_score": raw_score,
+            "elapsed_ms": eval_ms,
+            "timing_ms": {"evaluate": eval_ms, "total": eval_ms},
         },
         "findings": findings,
         "telemetry": telemetry,
@@ -752,10 +785,36 @@ def run_quality_audit(
     skip_layout: bool = False,
 ) -> dict[str, Any]:
     """End-to-end Layout & Routing Excellence Audit from any EasyEDA Pro project path."""
+    t_total = time.perf_counter()
     target = Path(path).resolve()
+
+    t0 = time.perf_counter()
     board = extract_from_path(target)
-    audit_res = run_board_audit(target, allow_diffs=allow_diffs) if len(board.get("lines") or []) > 0 else None
+    t_extract = round((time.perf_counter() - t0) * 1000.0, 1)
+
+    t0 = time.perf_counter()
+    allow_set = set(allow_diffs) if allow_diffs else None
+    audit_res = (
+        run_board_audit(target, allow_diffs=allow_set, board=board)
+        if len(board.get("lines") or []) > 0
+        else None
+    )
+    t_audit = round((time.perf_counter() - t0) * 1000.0, 1)
+
+    t0 = time.perf_counter()
     layout_res = None if skip_layout else run_layout_check(target)
+    t_layout = round((time.perf_counter() - t0) * 1000.0, 1)
+
     res = evaluate_board_quality(board, audit_result=audit_res, layout_result=layout_res)
+    eval_ms = res["summary"]["timing_ms"]["evaluate"]
+    total_ms = round((time.perf_counter() - t_total) * 1000.0, 1)
+    res["summary"]["elapsed_ms"] = total_ms
+    res["summary"]["timing_ms"] = {
+        "extract": t_extract,
+        "audit": t_audit,
+        "layout_check": t_layout,
+        "evaluate": eval_ms,
+        "total": total_ms,
+    }
     res["source"] = str(target)
     return res
