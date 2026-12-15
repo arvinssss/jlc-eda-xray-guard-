@@ -1891,8 +1891,28 @@ static void raster_worker_fn(RasterTask *rt) {
                         int idx = g.idx[k];
                         if (ep_p[idx] == ep) continue; ep_p[idx] = ep;
                         const CPad &p = tb->pads[idx];
-                        if (p.net_id == jb.net_id) continue;
                         double px0 = p.x - 0.5 * p.w, py0 = p.y - 0.5 * p.h, px1 = p.x + 0.5 * p.w, py1 = p.y + 0.5 * p.h;
+                        if (p.net_id == jb.net_id) {
+                            /* Strict R1 / G26 via-in-pad guard: forbid hop-vias inside any same-net SMD pad < 1.80 mm2! */
+                            if (p.layer != 12 && p.w * p.h < 1.80) {
+                                const double pad_r = 0.04;
+                                int i0 = clampi(static_cast<int>((px0 - pad_r - jxmin) / step) - 1, 0, jnx - 1);
+                                int i1 = clampi(static_cast<int>((px1 + pad_r - jxmin) / step) + 1, 0, jnx - 1);
+                                int j0 = clampi(static_cast<int>((py0 - pad_r - jymin) / step) - 1, 0, jny - 1);
+                                int j1 = clampi(static_cast<int>((py1 + pad_r - jymin) / step) + 1, 0, jny - 1);
+                                for (int ix = i0; ix <= i1; ++ix) {
+                                    double xm = jxmin + ix * step;
+                                    if (xm < px0 - pad_r || xm > px1 + pad_r) continue;
+                                    size_t col = static_cast<size_t>(ix) * static_cast<size_t>(jny);
+                                    for (int iy = j0; iy <= j1; ++iy) {
+                                        double ym = jymin + iy * step;
+                                        if (ym >= py0 - pad_r && ym <= py1 + pad_r)
+                                            bit_set(sj.vblk_bits.data(), col + static_cast<size_t>(iy));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                         for (int li = 0; li < nl; ++li)
                             if ((jb.allowed_mask & (1u << li)) && (p.layer == 12 || p.layer == layers[li])) pb_rect(li, px0, py0, px1, py1);
                         pv_rect(px0, py0, px1, py1);

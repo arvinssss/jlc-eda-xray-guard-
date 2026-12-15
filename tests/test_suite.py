@@ -304,10 +304,9 @@ class TestJlcXrayGuard(unittest.TestCase):
         self.assertEqual(len(edge_diags), 1)
 
     def test_parser_bottom_layer_mirror_rotation_alignment(self) -> None:
-        # Regression for epcb_parser.xform_local_pt: bottom-layer footprints must use
-        # MirrorX(Rot(+ang)) == _rot_pt(-lx, ly, -ang). With the old +ang the four
-        # J_SWD headers were rotated 180 deg, swapping pin 1<->4 and 2<->3, so zero
-        # pad centres landed on a same-net trace endpoint.
+        # Regression for epcb_parser.xform_local_pt: EasyEDA Pro bottom-layer footprints
+        # use Rot(+ang)(MirrorY(local)) == _rot_pt(lx, -ly, +ang), which matches
+        # _rot_pt(-lx, ly, -ang) at 90/270 deg AND stays exact at 0/180 deg.
         board = extract_from_path(EXAMPLES / "esc_4in1_6layer_65x65")
         lines = board["lines"]
         pads = [p for p in board["pads"] if str(p.get("ref", "")).startswith("J_SWD")]
@@ -719,6 +718,49 @@ class TestJlcXrayGuard(unittest.TestCase):
                 self.assertNotIn(f"import {bad}", txt, f"Coupling leak in {path.name}")
                 self.assertNotIn(f"from .{bad}", txt, f"Coupling leak in {path.name}")
                 self.assertNotIn(f"from ..{bad}", txt, f"Coupling leak in {path.name}")
+
+
+    def test_parser_bottom_layer_zero_deg_mirrory_and_slots(self) -> None:
+        # Regression: at 0 deg / 180 deg bottom-layer placement, EasyEDA Pro mirrors Y
+        # (local +y flips to -y; local +x stays +x at 0 deg and flips to -x at 180 deg).
+        from jlc_xray_guard.epcb_parser import extract_epcb2_text
+        from jlc_xray_guard.physics import epcb_reader
+
+        epcb_text = "\n".join([
+            '{"type":"DOCHEAD","ticket":1}||{"docType":"FOOTPRINT","uuid":"fp_test"}|',
+            '{"type":"META","ticket":2,"id":"META"}||{"title":"FP_BOT_TEST"}|',
+            '{"type":"PAD","ticket":3,"id":"p1"}||{"layerId":1,"centerX":100,"centerY":200,"rotation":0,"num":"1","shape":{"type":"RECT","width":40,"height":40}}|',
+            '{"type":"FILL","ticket":4,"id":"f1"}||{"layerId":12,"path":[0,0,"L",50,0,50,20,0,20]}|',
+            '{"type":"DOCHEAD","ticket":10}||{"docType":"PCB","uuid":"pcb_test"}|',
+            '{"type":"META","ticket":11,"id":"META"}||{"title":"SYNTH_BOT"}|',
+            '{"type":"COMPONENT","ticket":12,"id":"c1"}||{"layerId":2,"x":1000,"y":1000,"angle":0}|',
+            '{"type":"ATTR","ticket":13,"id":"a1"}||{"parentId":"c1","key":"Designator","value":"J_BOT0"}|',
+            '{"type":"ATTR","ticket":14,"id":"a2"}||{"parentId":"c1","key":"Footprint","value":"fp_test"}|',
+            '{"type":"COMPONENT","ticket":15,"id":"c2"}||{"layerId":2,"x":2000,"y":1000,"angle":180}|',
+            '{"type":"ATTR","ticket":16,"id":"a3"}||{"parentId":"c2","key":"Designator","value":"J_BOT180"}|',
+            '{"type":"ATTR","ticket":17,"id":"a4"}||{"parentId":"c2","key":"Footprint","value":"fp_test"}|',
+            '{"type":"PAD_NET","ticket":18,"id":"[\\"PAD_NET\\",\\"c1\\",\\"1\\"]"}||{"padNet":"SIG_A"}|',
+            '{"type":"PAD_NET","ticket":19,"id":"[\\"PAD_NET\\",\\"c2\\",\\"1\\"]"}||{"padNet":"SIG_B"}|',
+        ])
+        parsed = extract_epcb2_text(epcb_text, source_name="synthetic_bot.epcb2")
+        self.assertIn("slots", parsed)
+        self.assertEqual(len(parsed["slots"]), 2)
+        pads_by_ref = {p["ref"]: p for p in parsed["pads"]}
+        # J_BOT0 at (1000, 1000) mil, local pad (100, 200) -> MirrorY -> (1100, 800) mil
+        self.assertAlmostEqual(pads_by_ref["J_BOT0"]["x"], 1100 * 0.0254, delta=0.002)
+        self.assertAlmostEqual(pads_by_ref["J_BOT0"]["y"], 800 * 0.0254, delta=0.002)
+        # J_BOT180 at (2000, 1000) mil, rot 180 -> Rot180(100, -200) = (-100, +200) -> (1900, 1200) mil
+        self.assertAlmostEqual(pads_by_ref["J_BOT180"]["x"], 1900 * 0.0254, delta=0.002)
+        self.assertAlmostEqual(pads_by_ref["J_BOT180"]["y"], 1200 * 0.0254, delta=0.002)
+        # Ensure physics epcb_reader stays mathematically locked to epcb_parser
+        with tempfile.TemporaryDirectory(prefix="jlc_bot_") as td:
+            f = Path(td) / "synthetic_bot.epcb2"
+            f.write_text(epcb_text, encoding="utf-8")
+            fr = epcb_reader.extract_body_frames(f)
+            fr_by_ref = {c["designator"]: c["pads"][0]["center_mm"] for c in fr["components"]}
+            for ref in ("J_BOT0", "J_BOT180"):
+                self.assertAlmostEqual(fr_by_ref[ref][0], pads_by_ref[ref]["x"], delta=0.002)
+                self.assertAlmostEqual(fr_by_ref[ref][1], pads_by_ref[ref]["y"], delta=0.002)
 
 
 if __name__ == "__main__":

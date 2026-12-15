@@ -46,8 +46,14 @@ Accepts `.eprj3` project folders, `.eprj3` files, standalone `.epcb2`, or `.epro
 1. **Read-Only First**: Never modify a user's `.eprj3` / `.epcb2` / `.esch2` without explicit user approval or working on a copy.
 2. **Never Suppress `ISO-6HOP` Silently**: Do NOT add `--allow-diff` on your own to force exit `0`. Report every `fatal` pin difference first and ask the user whether it is an intentional shared peripheral (e.g., board-level NTC `U_M*.9`) or a real defect.
 3. **No Hallucinated Verification**: Never claim "passed" or "fixed" without running the command and citing real counts/coordinates.
-4. **No Black-Box Autorouters**: Keep routing/verification deterministic and transparent (no Freerouting or opaque external autorouter pipelines).
-5. **Zero External Runtime Dependencies**: Core `src/jlc_xray_guard/` must remain 100% Python 3.10+ stdlib. Optional C++20 acceleration (`native/`) compiles cleanly on Windows (`.dll`), Linux (`.so`), and macOS (`.dylib`) via `python native/build.py`.
+4. **No Traditional Auto-Placers / Auto-Routers & No One-Click Black-Box Generation**:
+   - Strictly forbid Freerouting, EDA built-in auto-placers/auto-routers, or any electrically blind black-box routing pipeline.
+   - Strictly forbid any form of **"one-click end-to-end schematic-to-Gerber generation"**. Every board must advance strictly stage-by-stage with auditable, frozen artifacts between stages.
+5. **Post-Schematic Electrical Triage & Heavyweight Layout Sign-off (Before Routing)**:
+   - After schematic sign-off and before touching PCB coordinates, classify all sub-circuits into **P0 Critical** (switching power hot loops, high-current paths/Kelvin sense, crystals/clocks, high-speed/differential pairs, magnetic/thermal-sensitive analog & sensors), **P1 Structural** (MCU fanout corridors, regular buses, board-edge connectors, star power distribution from filter-cap outputs), and **P2 Flexible** (LEDs, buttons, pull-ups/low-speed GPIOs that must yield corridors to P0/P1).
+   - Ground every critical sub-circuit layout in **official datasheet Layout Guidelines** (turned into measurable scripted checks) and **specialize proven, mass-produced reference topologies** (official EVM layouts / battle-tested modular cores) rather than guessing placements from scratch.
+   - **Partitioned 4-Step Verification & Zoomed Close-Up Human Sign-Off (Soul of the Design)**: Keep design and verification strictly partitioned by functional zones (e.g., **USB Type-C + ESD + differential pairs**, switching power hot loops, crystals, sensitive sensors, MCU fanout). Every critical zone's placement and critical/differential routing must pass: **(1) multi-script checks** (`layout-check`, `schdiff`, datasheet span/clearance/diff-pair rules, DRC) → **(2) senior LLM architectural & visual review** → **(3) high-resolution zoomed close-up screenshots** of the exact zone (unpoured view for traces) → **(4) human visual sign-off** before freezing and moving to the next stage. Never rely solely on zoomed-out full-board thumbnails.
+6. **Zero External Runtime Dependencies**: Core `src/jlc_xray_guard/` must remain 100% Python 3.10+ stdlib. Optional C++20 acceleration (`native/`) compiles cleanly on Windows (`.dll`), Linux (`.so`), and macOS (`.dylib`) via `python native/build.py`.
 
 ## 5. Self-Test Command (Run After Any Code Change)
 

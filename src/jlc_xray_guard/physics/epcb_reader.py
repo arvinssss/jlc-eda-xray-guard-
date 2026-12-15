@@ -236,7 +236,7 @@ def _pad_poly_mm(pb: dict[str, Any], cx: float, cy: float, ang: float, mirror_x:
             lx, ly = _rot_pt(lx - off[0], ly - off[1], pang)
             lx, ly = lx + off[0], ly + off[1]
         if mirror_x:
-            ax, ay = _rot_pt(-lx, ly, -ang)
+            ax, ay = _rot_pt(lx, -ly, ang)
         else:
             ax, ay = _rot_pt(lx, ly, ang)
         pts.append([round((cx + ax) * MIL_TO_MM, 4), round((cy + ay) * MIL_TO_MM, 4)])
@@ -341,7 +341,7 @@ def extract_body_frames(project_path: str | Path) -> dict[str, Any]:
             xs, ys = [], []
             for lx, ly in ((bb[0], bb[1]), (bb[2], bb[1]), (bb[2], bb[3]), (bb[0], bb[3])):
                 if is_bot:
-                    rx, ry = _rot_pt(-lx, ly, -ang)
+                    rx, ry = _rot_pt(lx, -ly, ang)
                 else:
                     rx, ry = _rot_pt(lx, ly, ang)
                 xs.append((cx + rx) * MIL_TO_MM)
@@ -357,7 +357,7 @@ def extract_body_frames(project_path: str | Path) -> dict[str, Any]:
             plx = float(pb.get("centerX", 0.0))
             ply = float(pb.get("centerY", 0.0))
             if is_bot:
-                rx, ry = _rot_pt(-plx, ply, -ang)
+                rx, ry = _rot_pt(plx, -ply, ang)
             else:
                 rx, ry = _rot_pt(plx, ply, ang)
             raw_pl = int(pb.get("layerId", 1) or 1)

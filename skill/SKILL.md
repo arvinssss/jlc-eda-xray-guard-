@@ -12,6 +12,10 @@ If `jlc-xray-guard` is not on `PATH`, run `PYTHONPATH=src python3 -m jlc_xray_gu
 
 Never declare a PCB layout or revision clean without verifiable command output.
 
+## Hard Engineering Red Lines
+- **No Traditional Auto-Placers / Auto-Routers & No One-Click Black-Box Generation**: Never use Freerouting, EDA built-in auto-placement/auto-routing, or any end-to-end one-click schematic-to-Gerber generator. Every stage must produce frozen, auditable artifacts.
+- **Post-Schematic Electrical Triage & Partitioned 4-Step Layout Sign-Off**: Classify sub-circuits into **P0 Critical** (switching power loops, high-current/Kelvin sense, crystals, high-speed/differential pairs, sensitive sensors), **P1 Structural** (MCU fanout, buses, edge connectors), and **P2 Flexible** (LEDs, buttons) before placement. Verify every critical zone via **multi-script gates → senior LLM review → high-res zoomed close-up screenshots → human sign-off** before freezing.
+
 ## Standard Closed-Loop Verification Procedure
 
 0. **Environment Self-Check (Official `lceda-pro` + Optional C++20 Engine)**

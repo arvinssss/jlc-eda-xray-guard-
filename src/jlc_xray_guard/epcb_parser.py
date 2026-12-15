@@ -486,6 +486,7 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
             silk_polys: list[list[tuple[float, float]]] = []
             silk_circles: list[tuple[float, float, float]] = []
             pin1_candidates: list[tuple[float, float, float]] = []  # (x, y, r)
+            fp_slots: list[tuple[list[tuple[float, float]], tuple[float, float, float] | None]] = []
             for h, b in live:
                 t = h.get("type")
                 if t == "META":
@@ -498,6 +499,8 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
                     for pts, circ in decoded:
                         if lid == 48:  # COMPONENT_SHAPE
                             body_polys.append(pts)
+                        elif lid == 12 and t == "FILL":  # Multi-layer NPTH mechanical slot / locator hole
+                            fp_slots.append((pts, circ))
                         elif lid in (3, 4):  # TOP_SILK / BOT_SILK
                             if circ is not None:
                                 silk_circles.append(circ)
@@ -515,6 +518,7 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
                 "silk_polys": silk_polys,
                 "silk_circles": silk_circles,
                 "pin1_candidates": pin1_candidates,
+                "slots": fp_slots,
             }
         elif dt == "PCB":
             if pcb_sec is None or len(sec["records"]) > len(pcb_sec["records"]):
@@ -683,15 +687,16 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
             "groups": groups,
         })
 
-    # Assemble components + pads with exact world transforms
+    # Assemble components + pads + footprint mechanical slots with exact world transforms
     components: list[dict[str, Any]] = []
     pads: list[dict[str, Any]] = []
+    slots: list[dict[str, Any]] = []
 
     def xform_local_pt(lx: float, ly: float, cx: float, cy: float, ang: float, is_bot: bool) -> tuple[float, float]:
         if is_bot:
-            # EasyEDA Pro bottom side == MirrorX(Rot(+ang)) == _rot_pt(-lx, ly, -ang).
-            # Using +ang here flips the footprint by 180 deg (pin 1 <-> pin 4).
-            rx, ry = _rot_pt(-lx, ly, -ang)
+            # EasyEDA Pro bottom side == Rot(+ang)(MirrorY(local)) == _rot_pt(lx, -ly, +ang).
+            # Mathematically identical to _rot_pt(-lx, ly, -ang) at 90/270 deg AND exact at 0/180 deg!
+            rx, ry = _rot_pt(lx, -ly, ang)
         else:
             rx, ry = _rot_pt(lx, ly, ang)
         return (cx + rx) * MIL_TO_MM, (cy + ry) * MIL_TO_MM
@@ -711,7 +716,7 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
         dev_title = str(dev_meta.get("title", "") if isinstance(dev_meta, dict) else "")
 
         fp_uuid = ca.get("Footprint", "") or str(dev_attrs.get("Footprint", ""))
-        fp = footprints.get(fp_uuid, {"meta": {}, "pads": [], "body_polys": [], "silk_polys": [], "silk_circles": [], "pin1_candidates": []})
+        fp = footprints.get(fp_uuid, {"meta": {}, "pads": [], "body_polys": [], "silk_polys": [], "silk_circles": [], "pin1_candidates": [], "slots": []})
         sym_uuid = str(dev_attrs.get("Symbol", ""))
         sym = symbols.get(sym_uuid, {"meta": {}, "pins": {}})
         pin_map = sym.get("pins", {})
@@ -804,7 +809,12 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
                 ph_mm = h_mil * MIL_TO_MM
 
             hole_obj = pb.get("hole") or {}
-            hole_mm = float(hole_obj.get("width", 0.0) or 0.0) * MIL_TO_MM if isinstance(hole_obj, dict) else 0.0
+            if isinstance(hole_obj, dict):
+                hw_h = float(hole_obj.get("width", 0.0) or 0.0) * MIL_TO_MM
+                hh_h = float(hole_obj.get("height", 0.0) or 0.0) * MIL_TO_MM
+                hole_mm = max(hw_h, hh_h)
+            else:
+                hole_mm = 0.0
             plated = bool(pb.get("plated", True))
 
             pidx = len(pads)
@@ -875,6 +885,34 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
             if fp_tags:
                 fp_name = str(fp_tags[0])
 
+        comp_slots: list[dict[str, Any]] = []
+        for s_pts, s_circ in fp.get("slots", []):
+            poly_mm = [[_r4(x), _r4(y)] for x, y in (xform_local_pt(px, py, cx, cy, ang, is_bot) for px, py in s_pts)]
+            if s_circ is not None:
+                sx, sy = xform_local_pt(s_circ[0], s_circ[1], cx, cy, ang, is_bot)
+                sr = s_circ[2] * MIL_TO_MM
+                sw = sh = 2.0 * sr
+            elif poly_mm:
+                xs_s = [pt[0] for pt in poly_mm]
+                ys_s = [pt[1] for pt in poly_mm]
+                sx, sy = 0.5 * (min(xs_s) + max(xs_s)), 0.5 * (min(ys_s) + max(ys_s))
+                sw, sh = max(xs_s) - min(xs_s), max(ys_s) - min(ys_s)
+                sr = 0.5 * max(sw, sh)
+            else:
+                continue
+            s_rec = {
+                "ref": ref,
+                "layer": 12,
+                "x": _r4(sx),
+                "y": _r4(sy),
+                "w": _r3(sw),
+                "h": _r3(sh),
+                "r": _r3(sr),
+                "poly": poly_mm,
+            }
+            comp_slots.append(s_rec)
+            slots.append(s_rec)
+
         components.append({
             "id": cid,
             "ref": ref,
@@ -901,6 +939,7 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
             "silkCircles": silk_circles_mm,
             "pin1Marker": pin1_marker,
             "padIds": comp_pad_ids,
+            "slots": comp_slots,
         })
 
     # Add free board-level pads (e.g., M3 mounting holes)
@@ -1035,6 +1074,7 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
         "pours": pours,
         "teardrops": teardrops,
         "regions": regions,
+        "slots": slots,
         "nets": nets,
     }
 

@@ -299,10 +299,10 @@ class NativeBoardSync:
                 pass
             self.handle = None
 
-    def sync(self) -> int:
+    def sync(self, force: bool = False) -> int:
         """Incrementally sync ctx.all_pads / vias / lines / fills into C TurboBoard."""
         ctx = self.ctx
-        if len(ctx.all_pads) != self._pad_len:
+        if force or len(ctx.all_pads) != self._pad_len:
             n = len(ctx.all_pads)
             arr = (CPad * max(1, n))()
             for i, (_, _, pnet, px, py, pw, ph, plyr) in enumerate(ctx.all_pads):
@@ -310,83 +310,89 @@ class NativeBoardSync:
             _LIB.tb_set_pads(self.handle, n, arr)
             self._pad_len = n
 
-        # Vias incremental diff
+        # Vias incremental diff (exact prefix match + force full resync)
         vias = ctx.vias
         nv = len(vias)
         pv = len(self._v_ids)
-        if nv >= pv and (pv == 0 or (id(vias[pv - 1]) == self._v_ids[pv - 1] and id(vias[0]) == self._v_ids[0] and id(vias[pv >> 1]) == self._v_ids[pv >> 1])):
+        v_ids_now = [id(v) for v in vias]
+        if not force and nv >= pv and v_ids_now[:pv] == self._v_ids:
             if nv > pv:
                 add_n = nv - pv
                 arr = (CVia * add_n)()
                 for k in range(add_n):
                     v = vias[pv + k]
                     arr[k] = CVia(v["x"], v["y"], v["hole"], v["dia"], net_id_of(v["net"]), -1)
-                    self._v_ids.append(id(v))
                 _LIB.tb_sync_vias(self.handle, pv, add_n, arr)
+                self._v_ids = v_ids_now
         else:
             keep = 0
-            lim = min(nv, pv)
-            while keep < lim and id(vias[keep]) == self._v_ids[keep]:
-                keep += 1
+            if not force:
+                lim = min(nv, pv)
+                while keep < lim and v_ids_now[keep] == self._v_ids[keep]:
+                    keep += 1
             add_n = nv - keep
             arr = (CVia * max(1, add_n))()
             for k in range(add_n):
                 v = vias[keep + k]
                 arr[k] = CVia(v["x"], v["y"], v["hole"], v["dia"], net_id_of(v["net"]), -1)
             _LIB.tb_sync_vias(self.handle, keep, add_n, arr)
-            self._v_ids = [id(v) for v in vias]
+            self._v_ids = v_ids_now
 
-        # Lines incremental diff
+        # Lines incremental diff (exact prefix match + force full resync)
         lines = ctx.lines
         nl = len(lines)
         pl = len(self._l_ids)
-        if nl >= pl and (pl == 0 or (id(lines[pl - 1]) == self._l_ids[pl - 1] and id(lines[0]) == self._l_ids[0] and id(lines[pl >> 1]) == self._l_ids[pl >> 1])):
+        l_ids_now = [id(ln) for ln in lines]
+        if not force and nl >= pl and l_ids_now[:pl] == self._l_ids:
             if nl > pl:
                 add_n = nl - pl
                 arr = (CLine * add_n)()
                 for k in range(add_n):
                     ln = lines[pl + k]
                     arr[k] = CLine(ln["x1"], ln["y1"], ln["x2"], ln["y2"], ln["w"], ln["layer"], net_id_of(ln["net"]), -1)
-                    self._l_ids.append(id(ln))
                 _LIB.tb_sync_lines(self.handle, pl, add_n, arr)
+                self._l_ids = l_ids_now
         else:
             keep = 0
-            lim = min(nl, pl)
-            while keep < lim and id(lines[keep]) == self._l_ids[keep]:
-                keep += 1
+            if not force:
+                lim = min(nl, pl)
+                while keep < lim and l_ids_now[keep] == self._l_ids[keep]:
+                    keep += 1
             add_n = nl - keep
             arr = (CLine * max(1, add_n))()
             for k in range(add_n):
                 ln = lines[keep + k]
                 arr[k] = CLine(ln["x1"], ln["y1"], ln["x2"], ln["y2"], ln["w"], ln["layer"], net_id_of(ln["net"]), -1)
             _LIB.tb_sync_lines(self.handle, keep, add_n, arr)
-            self._l_ids = [id(ln) for ln in lines]
+            self._l_ids = l_ids_now
 
-        # Fills incremental diff
+        # Fills incremental diff (exact prefix match + force full resync)
         fills = ctx.fills
         nf = len(fills)
         pf = len(self._f_ids)
-        if nf >= pf and (pf == 0 or (id(fills[pf - 1]) == self._f_ids[pf - 1] and id(fills[0]) == self._f_ids[0])):
+        f_ids_now = [id(fl) for fl in fills]
+        if not force and nf >= pf and f_ids_now[:pf] == self._f_ids:
             if nf > pf:
                 add_n = nf - pf
                 arr = (CFill * add_n)()
                 for k in range(add_n):
                     fl = fills[pf + k]
                     arr[k] = CFill(fl["x0"], fl["y0"], fl["x1"], fl["y1"], fl["layer"], net_id_of(fl["net"]))
-                    self._f_ids.append(id(fl))
                 _LIB.tb_sync_fills(self.handle, pf, add_n, arr)
+                self._f_ids = f_ids_now
         else:
             keep = 0
-            lim = min(nf, pf)
-            while keep < lim and id(fills[keep]) == self._f_ids[keep]:
-                keep += 1
+            if not force:
+                lim = min(nf, pf)
+                while keep < lim and f_ids_now[keep] == self._f_ids[keep]:
+                    keep += 1
             add_n = nf - keep
             arr = (CFill * max(1, add_n))()
             for k in range(add_n):
                 fl = fills[keep + k]
                 arr[k] = CFill(fl["x0"], fl["y0"], fl["x1"], fl["y1"], fl["layer"], net_id_of(fl["net"]))
             _LIB.tb_sync_fills(self.handle, keep, add_n, arr)
-            self._f_ids = [id(fl) for fl in fills]
+            self._f_ids = f_ids_now
 
         return self.handle
 
@@ -711,6 +717,7 @@ def route_batch_pf(
     h_inc: float = 0.08,
     verbose: bool = True,
     commit: bool = True,
+    partial_out: dict | None = None,
 ) -> tuple[int, int, int]:
     """Physical-core-pinned parallel multi-seed negotiated-congestion C++20 PathFinder + Push-and-Shove."""
     t0 = time.time()
@@ -847,6 +854,26 @@ def route_batch_pf(
             j = jobs[ji]
             ctx.add_via(j["net"], round(out_hv_xy[2 * k], 4), round(out_hv_xy[2 * k + 1], 4), via_spec, tag=f"{j['tag']}_HOPV")
             n_v_add += 1
+    elif rc > 0 and partial_out is not None:
+        ns = out_n_segs.value
+        nv = out_n_hv.value
+        segs_by_job: dict[int, list[dict]] = {ji: [] for ji in range(len(jobs))}
+        hvias_by_job: dict[int, list[tuple[float, float]]] = {ji: [] for ji in range(len(jobs))}
+        for k in range(ns):
+            ji = int(out_seg_job[k])
+            j = jobs[ji]
+            lyr = all_lyrs[out_seg_li[k]]
+            segs_by_job[ji].append({
+                "layer": lyr, "net": j["net"],
+                "x1": round(out_seg_xy[4 * k], 4), "y1": round(out_seg_xy[4 * k + 1], 4),
+                "x2": round(out_seg_xy[4 * k + 2], 4), "y2": round(out_seg_xy[4 * k + 3], 4),
+                "w": round(float(j["w"]), 4), "tag": f"{j['tag']}_L{lyr}",
+            })
+        for k in range(nv):
+            ji = int(out_hv_job[k])
+            hvias_by_job[ji].append((round(out_hv_xy[2 * k], 4), round(out_hv_xy[2 * k + 1], 4)))
+        partial_out["segs_by_job"] = segs_by_job
+        partial_out["hvias_by_job"] = hvias_by_job
 
     if verbose:
         print(f"  [Turbo-PF DONE] conflicts={rc} | win_seed={out_win_seed.value} iters={out_iters.value} | +{n_v_add} vias, +{n_l_add} segs ({time.time()-t0:.2f}s)", flush=True)
