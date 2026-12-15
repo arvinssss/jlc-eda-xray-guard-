@@ -124,6 +124,8 @@ class ParsedIntent:
     sch_page_hint: str = ""
     web_tool: str = "bundle"      # "bundle" | "view3d" | "sim" | "report" | "studio"
     hide_pours: bool | None = None  # True=hide, False=show/rebuild, None=default (hide on PCB view)
+    silk_mode: str = "all"        # "all" | "dense_minimal"
+    art_side: str = "bottom"      # "bottom" | "top"
     needs_dsh: bool = False
     forbidden_autoroute: bool = False
 
@@ -281,8 +283,22 @@ def parse_intent(text: str) -> ParsedIntent:
         if m_ch:
             intent.sch_page_hint = m_ch.group(1)
 
-    if any(k in low for k in ("整理丝印", "排丝印", "重排丝印", "丝印整理", "tidy silk")):
+    if any(k in low for k in ("极简丝印", "隐藏0402丝印", "隐藏阻容丝印", "dense minimal silk")):
         _add("TIDY_SILKSCREEN")
+        intent.silk_mode = "dense_minimal"
+    elif any(k in low for k in ("整理丝印", "排丝印", "重排丝印", "丝印整理", "tidy silk")):
+        _add("TIDY_SILKSCREEN")
+        intent.silk_mode = "all"
+
+    if any(k in low for k in ("排针贴标", "接插件贴标", "接插件标脚", "引脚丝印", "标注引脚", "pin label", "label pin")):
+        _add("LABEL_CONNECTOR_PINS")
+
+    if any(k in low for k in ("地过孔阵", "屏蔽过孔", "缝合过孔", "打地孔", "stitch via", "gnd via")):
+        _add("STITCH_GND_VIAS")
+
+    if any(k in low for k in ("二次元", "痛板", "贴图", "萌宠", "徽章", "anime art", "art stamp")):
+        _add("ANIME_ART_STAMP")
+        intent.art_side = "top" if any(k in low for k in ("正面", "顶层", "top")) else "bottom"
 
     if any(k in low for k in ("退出单层", "退出x光", "取消置灰", "恢复全亮", "exit xray")):
         _add("XRAY_LAYER")
@@ -689,15 +705,25 @@ class LiveLcedaController:
     ) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="jlc_live_") as td:
             js_path = Path(td) / "live_cmd.js"
-            js_path.write_text(js_body, encoding="utf-8")
             cmd = [
                 "invoke",
                 "--session", str(session_id),
                 "--code-file", str(js_path),
                 "--timeout", str(timeout * 1000),
             ]
+            body_to_write = js_body
             if args_obj is not None:
-                cmd.extend(["--args", json.dumps(args_obj, ensure_ascii=False)])
+                args_json = json.dumps(args_obj, ensure_ascii=False, separators=(",", ":"))
+                if len(args_json) > 4000:
+                    # Bypass Windows CreateProcess 32KB cmdline limit by embedding JSON inside temp .js
+                    marker = "const args = (typeof __CLI__ !== 'undefined' && __CLI__.args) ? __CLI__.args : {};"
+                    if marker in body_to_write:
+                        body_to_write = body_to_write.replace(marker, f"const args = {args_json};", 1)
+                    else:
+                        body_to_write = f"const args = {args_json};\n" + body_to_write
+                else:
+                    cmd.extend(["--args", args_json])
+            js_path.write_text(body_to_write, encoding="utf-8")
             rc, data = self._run_cli(cmd, timeout=timeout + 10)
             data["_rc"] = rc
             return data
@@ -1431,6 +1457,225 @@ return {
 };
 """
 
+JS_APPLY_SILK_V2 = _JS_ENSURE_PCB + r"""
+const args = (typeof __CLI__ !== 'undefined' && __CLI__.args) ? __CLI__.args : {};
+const { tabId, pcbName } = await ensurePcbTab();
+const moves = Array.isArray(args.moves) ? args.moves : [];
+if (!moves.length) {
+  return { ok: true, action: 'TIDY_SILKSCREEN_V2', tabId, pcbName, appliedMoves: 0, undoableWithCtrlZ: false };
+}
+const attrs = await eda.pcb_PrimitiveAttribute.getAll();
+const byRef = new Map();
+for (const a of (attrs || [])) {
+  try {
+    if (String(a.getState_Key ? a.getState_Key() : '') !== 'Designator') continue;
+    if (Boolean(a.getState_PrimitiveLock ? a.getState_PrimitiveLock() : false)) continue;
+    const val = String(a.getState_Value ? a.getState_Value() : '').trim().toUpperCase();
+    const pid = String(a.getState_PrimitiveId ? a.getState_PrimitiveId() : '');
+    if (val && pid && !byRef.has(val)) byRef.set(val, pid);
+  } catch (_) {}
+}
+let applied = 0;
+let hiddenApplied = 0;
+let skipped = 0;
+if (!args.dry_run) {
+  let gid = '';
+  try {
+    const grp = await eda.pcb_Document.beginCommandGroup('jlc_xray_tidy_silk_v2');
+    gid = grp && grp.groupId ? grp.groupId : '';
+    for (const m of moves) {
+      const pid = byRef.get(String(m.ref || '').trim().toUpperCase());
+      if (!pid) { skipped++; continue; }
+      try {
+        if (m.visible === false) {
+          await eda.pcb_PrimitiveAttribute.modify(pid, { valueVisible: false });
+          hiddenApplied++;
+        } else {
+          const patch = {
+            x: Number(m.x_mil),
+            y: Number(m.y_mil),
+            rotation: Number(m.rotation || 0),
+            valueVisible: true,
+            fontFamily: 'default',
+            fontSize: Number(m.font_mil || 32),
+            lineWidth: Number(m.line_w_mil || 6),
+            alignMode: Number(m.align_mode !== undefined ? m.align_mode : 4),
+          };
+          await eda.pcb_PrimitiveAttribute.modify(pid, patch);
+          applied++;
+        }
+      } catch (_) { skipped++; }
+    }
+    if (gid) await eda.pcb_Document.commitCommandGroup(gid);
+  } catch (e) {
+    if (gid) { try { await eda.pcb_Document.rollbackCommandGroup(gid); } catch (_) {} }
+    throw e;
+  }
+}
+if (args.save && (applied + hiddenApplied) > 0) {
+  try { await eda.pcb_Document.save(); } catch (_) {}
+}
+return {
+  ok: true,
+  action: 'TIDY_SILKSCREEN_V2',
+  mode: String(args.mode || 'all'),
+  tabId,
+  pcbName,
+  appliedMoves: applied,
+  hiddenApplied,
+  skipped,
+  undoableWithCtrlZ: (applied + hiddenApplied) > 0,
+};
+"""
+
+JS_CREATE_PIN_LABELS = _JS_ENSURE_PCB + r"""
+const args = (typeof __CLI__ !== 'undefined' && __CLI__.args) ? __CLI__.args : {};
+const { tabId, pcbName } = await ensurePcbTab();
+const labels = Array.isArray(args.labels) ? args.labels : [];
+let created = 0;
+let failed = 0;
+if (labels.length && !args.dry_run) {
+  let gid = '';
+  try {
+    const grp = await eda.pcb_Document.beginCommandGroup('jlc_xray_pin_labels');
+    gid = grp && grp.groupId ? grp.groupId : '';
+    for (const lb of labels) {
+      try {
+        const res = await eda.pcb_PrimitiveString.create(
+          Number(lb.layer || 3),
+          Number(lb.x_mil),
+          Number(lb.y_mil),
+          String(lb.text || ''),
+          'default',
+          Number(lb.font_mil || 28),
+          Number(lb.line_w_mil || 5.5),
+          Number(lb.align_mode !== undefined ? lb.align_mode : 4),
+          Number(lb.rotation || 0),
+        );
+        if (res) created++; else failed++;
+      } catch (_) { failed++; }
+    }
+    if (gid) await eda.pcb_Document.commitCommandGroup(gid);
+  } catch (e) {
+    if (gid) { try { await eda.pcb_Document.rollbackCommandGroup(gid); } catch (_) {} }
+    throw e;
+  }
+}
+if (args.save && created > 0) {
+  try { await eda.pcb_Document.save(); } catch (_) {}
+}
+return {
+  ok: true,
+  action: 'LABEL_CONNECTOR_PINS',
+  tabId,
+  pcbName,
+  plannedLabels: labels.length,
+  createdLabels: created,
+  failed,
+  undoableWithCtrlZ: created > 0,
+};
+"""
+
+JS_CREATE_STITCH_VIAS = _JS_ENSURE_PCB + r"""
+const args = (typeof __CLI__ !== 'undefined' && __CLI__.args) ? __CLI__.args : {};
+const { tabId, pcbName } = await ensurePcbTab();
+const vias = Array.isArray(args.vias) ? args.vias : [];
+let created = 0;
+let failed = 0;
+if (vias.length && !args.dry_run) {
+  let gid = '';
+  try {
+    const grp = await eda.pcb_Document.beginCommandGroup('jlc_xray_stitch_vias');
+    gid = grp && grp.groupId ? grp.groupId : '';
+    for (const v of vias) {
+      try {
+        const res = await eda.pcb_PrimitiveVia.create(
+          String(v.net || 'GND'),
+          Number(v.x_mil),
+          Number(v.y_mil),
+          Number(v.hole_mil || 11.81),
+          Number(v.dia_mil || 19.69),
+        );
+        if (res) created++; else failed++;
+      } catch (_) { failed++; }
+    }
+    if (gid) await eda.pcb_Document.commitCommandGroup(gid);
+  } catch (e) {
+    if (gid) { try { await eda.pcb_Document.rollbackCommandGroup(gid); } catch (_) {} }
+    throw e;
+  }
+}
+if (args.save && created > 0) {
+  try { await eda.pcb_Document.save(); } catch (_) {}
+}
+return {
+  ok: true,
+  action: 'STITCH_GND_VIAS',
+  tabId,
+  pcbName,
+  plannedVias: vias.length,
+  createdVias: created,
+  failed,
+  undoableWithCtrlZ: created > 0,
+};
+"""
+
+JS_STAMP_ANIME_ART = _JS_ENSURE_PCB + r"""
+const args = (typeof __CLI__ !== 'undefined' && __CLI__.args) ? __CLI__.args : {};
+const { tabId, pcbName } = await ensurePcbTab();
+const origin = Array.isArray(args.origin_mil) ? args.origin_mil : [1000, 1000];
+const sz = Array.isArray(args.size_mil) ? args.size_mil : [400, 400];
+const silkLayer = Number((args.layers && args.layers.silk) || 4);
+const maskLayer = Number((args.layers && args.layers.gold_mask) || 6);
+const silkPolys = Array.isArray(args.silk_polygons) ? args.silk_polygons : [];
+const goldPolys = Array.isArray(args.gold_mask_polygons) ? args.gold_mask_polygons : [];
+
+let silkId = null;
+let goldId = null;
+if (!args.dry_run && (silkPolys.length || goldPolys.length)) {
+  let gid = '';
+  try {
+    const grp = await eda.pcb_Document.beginCommandGroup('jlc_xray_anime_art');
+    gid = grp && grp.groupId ? grp.groupId : '';
+    if (silkPolys.length) {
+      const cpSilk = eda.pcb_MathPolygon.createComplexPolygon(silkPolys);
+      const imSilk = await eda.pcb_PrimitiveImage.create(
+        Number(origin[0]), Number(origin[1]), cpSilk, silkLayer, Number(sz[0]), Number(sz[1]), 0, false, false,
+      );
+      silkId = imSilk && imSilk.getState_PrimitiveId ? imSilk.getState_PrimitiveId() : 'created';
+    }
+    if (goldPolys.length) {
+      const cpGold = eda.pcb_MathPolygon.createComplexPolygon(goldPolys);
+      const imGold = await eda.pcb_PrimitiveImage.create(
+        Number(origin[0]), Number(origin[1]), cpGold, maskLayer, Number(sz[0]), Number(sz[1]), 0, false, false,
+      );
+      goldId = imGold && imGold.getState_PrimitiveId ? imGold.getState_PrimitiveId() : 'created';
+    }
+    if (gid) await eda.pcb_Document.commitCommandGroup(gid);
+  } catch (e) {
+    if (gid) { try { await eda.pcb_Document.rollbackCommandGroup(gid); } catch (_) {} }
+    throw e;
+  }
+}
+if (args.save && (silkId || goldId)) {
+  try { await eda.pcb_Document.save(); } catch (_) {}
+}
+return {
+  ok: Boolean(silkId || goldId || args.dry_run),
+  action: 'ANIME_ART_STAMP',
+  tabId,
+  pcbName,
+  side: String(args.side || 'bottom'),
+  silkLayer,
+  maskLayer,
+  silkPrimitiveId: silkId,
+  goldMaskPrimitiveId: goldId,
+  silkMergedRects: silkPolys.length,
+  goldMergedRects: goldPolys.length,
+  undoableWithCtrlZ: Boolean(silkId || goldId),
+};
+"""
+
 
 # ==================== Bidirectional Sync Helpers (shared with studio_server.py) ====================
 
@@ -1644,24 +1889,139 @@ def xray_layer_focus_live(
 def tidy_silkscreen_live(
     eprj3_path: Path,
     *,
+    mode: str = "all",
     dry_run: bool = False,
     save: bool = False,
     bring_to_front: bool = True,
     lceda_bin: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Auto-tidy visible PCB Designator silkscreen positions/angles in one Ctrl+Z-undoable command group."""
+    """V2 Factory-Grade Silkscreen Tidy: unified typography, 4-way obstacle guard, array baseline snapping & 1-tap Ctrl+Z."""
+    from .finishing import plan_tidy_silkscreen_v2
+
+    plan = plan_tidy_silkscreen_v2(eprj3_path.parent if eprj3_path.is_file() else eprj3_path, mode=mode)
     ctrl = LiveLcedaController(lceda_bin=lceda_bin)
     if not ctrl.is_available():
-        return {"ok": False, "error": "未检测到本机 lceda-pro 客户端"}
+        return {"ok": False, "error": "未检测到本机 lceda-pro 客户端", "plan": plan["summary"]}
     sid, res = ctrl.invoke_project_js(
         eprj3_path,
-        JS_TIDY_SILKSCREEN,
-        {"dry_run": bool(dry_run), "save": bool(save)},
+        JS_APPLY_SILK_V2,
+        {"moves": plan["moves"], "mode": mode, "dry_run": bool(dry_run), "save": bool(save)},
         timeout=45,
         bring_to_front=bring_to_front,
     )
     val = res.get("value") if isinstance(res.get("value"), dict) else {}
-    return {"ok": _is_invoke_ok(res), "sessionId": sid, **val}
+    return {"ok": _is_invoke_ok(res), "sessionId": sid, "planSummary": plan["summary"], **val}
+
+
+def label_connector_pins_live(
+    eprj3_path: Path,
+    *,
+    dry_run: bool = False,
+    save: bool = False,
+    bring_to_front: bool = True,
+    lceda_bin: str | Path | None = None,
+) -> dict[str, Any]:
+    """Auto-label connector/header pins (`5V/G/TX1/RX1/DIO/CLK/...`) in one Ctrl+Z-undoable command group."""
+    from .finishing import plan_connector_pin_labels
+
+    plan = plan_connector_pin_labels(eprj3_path.parent if eprj3_path.is_file() else eprj3_path)
+    ctrl = LiveLcedaController(lceda_bin=lceda_bin)
+    if not ctrl.is_available():
+        return {"ok": False, "error": "未检测到本机 lceda-pro 客户端", "plan": plan["summary"]}
+    sid, res = ctrl.invoke_project_js(
+        eprj3_path,
+        JS_CREATE_PIN_LABELS,
+        {"labels": plan["labels"], "dry_run": bool(dry_run), "save": bool(save)},
+        timeout=45,
+        bring_to_front=bring_to_front,
+    )
+    val = res.get("value") if isinstance(res.get("value"), dict) else {}
+    return {"ok": _is_invoke_ok(res), "sessionId": sid, "planSummary": plan["summary"], **val}
+
+
+def stitch_gnd_vias_live(
+    eprj3_path: Path,
+    *,
+    gnd_net: str = "GND",
+    pitch_mm: float = 3.5,
+    dry_run: bool = False,
+    save: bool = False,
+    bring_to_front: bool = True,
+    lceda_bin: str | Path | None = None,
+) -> dict[str, Any]:
+    """Place collision-free perimeter Faraday shield + open-GND stitching vias in one Ctrl+Z-undoable command group."""
+    from .finishing import plan_gnd_stitching_vias
+
+    plan = plan_gnd_stitching_vias(
+        eprj3_path.parent if eprj3_path.is_file() else eprj3_path,
+        gnd_net=gnd_net,
+        pitch_mm=pitch_mm,
+    )
+    ctrl = LiveLcedaController(lceda_bin=lceda_bin)
+    if not ctrl.is_available():
+        return {"ok": False, "error": "未检测到本机 lceda-pro 客户端", "plan": plan["summary"]}
+    sid, res = ctrl.invoke_project_js(
+        eprj3_path,
+        JS_CREATE_STITCH_VIAS,
+        {"vias": plan["vias"], "dry_run": bool(dry_run), "save": bool(save)},
+        timeout=45,
+        bring_to_front=bring_to_front,
+    )
+    val = res.get("value") if isinstance(res.get("value"), dict) else {}
+    return {"ok": _is_invoke_ok(res), "sessionId": sid, "planSummary": plan["summary"], **val}
+
+
+def stamp_anime_art_live(
+    eprj3_path: Path,
+    *,
+    image_path: str | Path | None = None,
+    side: str = "bottom",
+    include_gold_highlights: bool = True,
+    preview_png: str | Path | None = None,
+    dry_run: bool = False,
+    save: bool = False,
+    bring_to_front: bool = True,
+    lceda_bin: str | Path | None = None,
+) -> dict[str, Any]:
+    """Stamp DRC-safe 4-tone ENIG anime/emblem silkscreen + 24K gold mask highlights in one Ctrl+Z-undoable group."""
+    from .finishing import plan_anime_art_stamp
+
+    plan = plan_anime_art_stamp(
+        eprj3_path.parent if eprj3_path.is_file() else eprj3_path,
+        image_path=image_path,
+        side=side,
+        include_gold_highlights=include_gold_highlights,
+        preview_png=preview_png,
+    )
+    ctrl = LiveLcedaController(lceda_bin=lceda_bin)
+    if not ctrl.is_available():
+        return {"ok": False, "error": "未检测到本机 lceda-pro 客户端", "plan": plan["summary"], "preview_png": plan.get("preview_png")}
+    sid, res = ctrl.invoke_project_js(
+        eprj3_path,
+        JS_STAMP_ANIME_ART,
+        {
+            "side": plan["side"],
+            "layers": plan["layers"],
+            "origin_mil": plan["origin_mil"],
+            "size_mil": plan["size_mil"],
+            "silk_polygons": plan["silk_polygons"],
+            "gold_mask_polygons": plan["gold_mask_polygons"],
+            "dry_run": bool(dry_run),
+            "save": bool(save),
+        },
+        timeout=60,
+        bring_to_front=bring_to_front,
+    )
+    val = res.get("value") if isinstance(res.get("value"), dict) else {}
+    return {
+        "ok": _is_invoke_ok(res),
+        "sessionId": sid,
+        "artSource": plan["art_source"],
+        "canvasMm": plan["canvas_mm"],
+        "previewPng": plan.get("preview_png"),
+        "planSummary": plan["summary"],
+        **val,
+    }
 
 
 def run_pre_tapeout_gate_live(
@@ -1891,7 +2251,8 @@ def execute_command(
         "OPEN_PCB", "VIEW_3D", "VIEW_2D", "OPEN_SCH", "FOCUS_COMP",
         "LAYER_VIEW", "HIDE_POURS", "SHOW_POURS", "REBUILD_POUR", "RUN_DRC",
         "ANNOTATE_ERRORS", "CLEAR_MARKERS", "SPLIT_SCH_PCB", "MERGE_SPLIT",
-        "XRAY_LAYER", "TIDY_SILKSCREEN", "PRE_TAPEOUT_GATE",
+        "XRAY_LAYER", "TIDY_SILKSCREEN", "LABEL_CONNECTOR_PINS",
+        "STITCH_GND_VIAS", "ANIME_ART_STAMP", "PRE_TAPEOUT_GATE",
     }
     need_gui = any(a in gui_actions for a in intent.actions)
     session_id = ""
@@ -1993,7 +2354,33 @@ def execute_command(
                         "hide_pours": hide_pours_flag,
                     })
                 elif act == "TIDY_SILKSCREEN":
-                    _run_step(act, JS_TIDY_SILKSCREEN, {"dry_run": False, "save": False})
+                    silk_res = tidy_silkscreen_live(
+                        cand.eprj3, mode=intent.silk_mode, dry_run=False, save=False, bring_to_front=True, lceda_bin=lceda_bin,
+                    )
+                    report["steps"].append({"action": act, "result": silk_res})
+                    if not silk_res.get("ok"):
+                        report["ok"] = False
+                elif act == "LABEL_CONNECTOR_PINS":
+                    lbl_res = label_connector_pins_live(
+                        cand.eprj3, dry_run=False, save=False, bring_to_front=True, lceda_bin=lceda_bin,
+                    )
+                    report["steps"].append({"action": act, "result": lbl_res})
+                    if not lbl_res.get("ok"):
+                        report["ok"] = False
+                elif act == "STITCH_GND_VIAS":
+                    via_res = stitch_gnd_vias_live(
+                        cand.eprj3, dry_run=False, save=False, bring_to_front=True, lceda_bin=lceda_bin,
+                    )
+                    report["steps"].append({"action": act, "result": via_res})
+                    if not via_res.get("ok"):
+                        report["ok"] = False
+                elif act == "ANIME_ART_STAMP":
+                    art_res = stamp_anime_art_live(
+                        cand.eprj3, side=intent.art_side, dry_run=False, save=False, bring_to_front=True, lceda_bin=lceda_bin,
+                    )
+                    report["steps"].append({"action": act, "result": art_res})
+                    if not art_res.get("ok"):
+                        report["ok"] = False
                 elif act == "PRE_TAPEOUT_GATE":
                     gate_res = run_pre_tapeout_gate_live(
                         cand.eprj3, annotate_on_fail=True, bring_to_front=True, lceda_bin=lceda_bin,

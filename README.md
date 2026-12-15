@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B%20核心零依赖-38BDF8?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+ Zero Deps" />
   <img src="https://img.shields.io/badge/C%2B%2B20-跨平台%20SIMD%20(3.5ms)-F97316?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++20 SIMD" />
   <img src="https://img.shields.io/badge/EasyEDA%20Pro-v4.1%20活体双向联动-0EA5E9?style=for-the-badge" alt="EasyEDA Pro v4.1 Live Sync" />
-  <img src="https://img.shields.io/badge/Tests-57%2F57%20Passing-22C55E?style=for-the-badge" alt="57/57 Passing" />
+  <img src="https://img.shields.io/badge/Tests-60%2F60%20Passing-22C55E?style=for-the-badge" alt="60/60 Passing" />
   <img src="https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge" alt="MIT License" />
 </p>
 
@@ -25,9 +25,9 @@
 <table>
   <tr>
     <td align="center" width="25%"><h3>⚡ 15 道离线门禁</h3><sub>纯 Python &lt; 0.5s 全板体检<br/>物理断铜 · 间距 · 6-Hop 同构</sub></td>
-    <td align="center" width="25%"><h3>🔗 嘉立创 v4.1 活体联动</h3><sub>审板台双向同步 · 5 项官方 API<br/>标错 · 分屏 · X光 · 丝印 · 总闸</sub></td>
+    <td align="center" width="25%"><h3>🔗 嘉立创 v4.1 活体联动</h3><sub>审板台双向同步 · 8 项官方 API<br/>标错 · 分屏 · 丝印/贴标 · 地孔 · 痛板</sub></td>
     <td align="center" width="25%"><h3>🌡️ 4 大物理场实算</h3><sub>2.5D 热 · FDTD 电磁 · Laplace 压降<br/>本机 LTspice · 零外链实验台</sub></td>
-    <td align="center" width="25%"><h3>🤖 全模型 · 20 命令</h3><sub>零第三方强制依赖 · 跨平台<br/>内置 AGENTS.md · 提示词即用</sub></td>
+    <td align="center" width="25%"><h3>🤖 全模型 · 21 命令</h3><sub>零第三方强制依赖 · 跨平台<br/>内置 AGENTS.md · 提示词即用</sub></td>
   </tr>
 </table>
 
@@ -71,7 +71,7 @@ flowchart LR
 | **2️⃣ 正向布局与卓越度门禁** | 高密板摆件撞件、主控朝向摆反引发绕线死锁、差分/ESD 反折与内层参考面切碎 | `layout-check`（L1/L2 纯黄框 + `push` 向量）<br/>`quality`（6 维卓越度审查 · 与 `layout-check` 严格一致，不过关熔断重头来） | `buck` 全项 **`100.0 (S)`** 放行；6 层电调纯走线 **`97.4 (S)`**；结构烂板 **`< 1.2 s`** 判 `REBUILD_FROM_ZERO` |
 | **3️⃣ 15 道离线硬门禁** | 物理断铜孤岛、异网短路、高压/电源轨间距不足、钻孔干涉、90°/锐角/窄线/盘中孔、0-DRC 多路错连 | `audit`（15 道规则 + 9 项板厂阈值覆盖）<br/>`iso`（6-Hop 同构）· `native-audit`（C++20 核） | 完整恢复 **315 根**热焊盘辐条；6 层 255 件全检 **`< 0.5 s`**（C++20 连续间距 **`3.5 ms`**） |
 | **4️⃣ 多物理场与透视** | 内层铜皮压降与温升难预估；地平面跨分割 EMI 难量化；发厂前缺乏可视化透视与冷态测板 | `sim`（2.5D 热 / 2D FDTD / Laplace 压降 / LTspice）<br/>`report` / `view3d` / `bundle` / 虚拟万用表 | 电源板热求解能量误差 **`0.0%`**（加 18 热孔结温 `162.4°C → 98.3°C`）；跨分割 EMI 量化 **`+14.2 dB`** |
-| **5️⃣ 嘉立创活体联动** | 离线报告与 EDA 画布割裂；审板看线频繁开关铺铜；丝印重叠手动整理繁琐；发厂前多步骤易漏项 | `studio`（双向实时同步）<br/>`do`（自然语言直控 5 项官方 API 自动化）· `pack` | 标红错件/分屏/X 光单层/丝印理顺均在 **`2–3 s`** 完成；10 秒完成投板前全栈总闸门裁决 |
+| **5️⃣ 嘉立创活体联动与收尾神器** | 离线报告与画布割裂；密板丝印杂乱、接插件漏标引脚；手动补 GND 屏蔽过孔耗时；想要零 DRC 沉金艺术痛板 | `studio`（双向实时同步）<br/>`do`（自然语言直控）· `finish`（4 项瑞士军刀收尾工具）· `pack` | 标错/分屏/丝印 V2/排针贴标/地孔阵/沉金痛板均在 **`< 1 s`** 完成且**原生 DRC `0` 违例 + 单次 `Ctrl+Z` 撤销** |
 
 ---
 
@@ -83,15 +83,18 @@ flowchart LR
 - **审板台 → 嘉立创**：点击器件或网络即时在嘉立创窗口居中聚焦；支持一键无损隐藏/恢复铺铜（基于官方 `beginCommandGroup` + `PCB_PrimitivePoured.delete`，仅隐藏已灌注铜皮、完整保留铺铜框且不脏磁盘，约 `150 ms` 无损撤销恢复）；支持器件微调（`±0.2 mm` / 旋转 `90°`）安全写回。
 - **嘉立创 → 审板台**：在嘉立创点选器件可一键拉取同步至审板台；在嘉立创按 `Ctrl + S` 保存后，审板台通过 `1.6 s` ETag 检测自动热刷新真几何，完整保留当前缩放视角、图层开关与选中状态。
 
-### 2. 五大嘉立创官方 API 活体自动化引擎（`jlc-xray-guard do` / 审板台工具栏 / 语音驾驶舱）
+### 2. 八大嘉立创官方 API 活体自动化 & 发厂前收尾瑞士军刀（`jlc-xray-guard do` / `finish` / 审板台工具栏）
 
 | 活体自动化引擎 | 核心官方 API 与机制 | 解决的真实研发痛点 |
 | :--- | :--- | :--- |
 | **🔴 ① 画布红笔标错 / 一键清标**<br/>`ANNOTATE_ERRORS` / `CLEAR_MARKERS` | `DMT_EditorControl.generateIndicatorMarkers`（自动换算 PCB `mil` 坐标） | 直接在嘉立创画布上为离线 `P0` 缺陷绘制霓虹红靶心十字标，定位零偏差、一键清零、绝不污染工程文件 |
 | **⚡ ② 原理图 ⇄ PCB 自动分屏 + 交叉高亮**<br/>`SPLIT_SCH_PCB` / `MERGE_SPLIT` | `createSplitScreen('vertical')` + `doCrossProbeSelect` | 一句话自动左右分屏打开对应原理图页与 PCB，并同步高亮聚焦目标位号与网络，支持一键合并单屏 |
 | **🔦 ③ 多层板单层灰阶 X-Ray 透视**<br/>`XRAY_LAYER` | `pcb_Layer.setInactiveLayerDisplayMode(1)` + `setInactiveLayerTransparency(75)` | 将非目标铜层一键切换为半透明灰阶背景，精准聚焦任意顶/底/内电层走线与铜皮，一键恢复 |
-| **✨ ④ 全板位号丝印防碰撞智能理顺**<br/>`TIDY_SILKSCREEN` | `PCB_PrimitiveAttribute` 批量避障重排 + `beginCommandGroup` 原子组 | 自动检测可见位号丝印的焊盘/过孔/文字重叠并规范 `0°/90°` 阅读方向，**单次 `Ctrl + Z` 秒级完整撤销** |
-| **🚀 ⑤ 投板前 10 秒总闸门**<br/>`PRE_TAPEOUT_GATE` | 串联 `audit` + `schdiff` + `layout-check` + `quality` + 活体 `rebuildAllCopperRegions()` + 官方 `pcb_Drc.check` | 一键跑完离线 15 关、6 维卓越度门禁与官方原生 DRC，输出 `GO` / `NO-GO` / `NO-GO_REBUILD_FROM_ZERO` 裁决，失败自动在画布画红笔靶心 |
+| **✨ ④ 大厂级丝印排版 V2（全量 / 极简双模）**<br/>`TIDY_SILKSCREEN` / `finish silk` | `finishing.py` 几何引擎 + `PCB_PrimitiveAttribute` 原子组 | 统一紧凑字高（`0.76–0.92 mm / 0.15 mm` 居中）、自动避让裸铜焊盘与板边、共线阻容阵列基准线对齐，支持一键隐藏密板 `0402/0603` 阻容丝印（`dense_minimal`），**单次 `Ctrl + Z` 完整撤销** |
+| **📌 ⑤ 接插件 / 排针引脚功能自动贴标**<br/>`LABEL_CONNECTOR_PINS` / `finish pin-labels` | 读取连接器焊盘网络智能缩写（`5V / G / TX1 / RX1 / DIO / CLK / CAM / VTX / M1..M4`）+ `PCB_PrimitiveString.create` | 按引脚间距自动在板内安全侧齐整生成功能丝印，杜绝焊接和飞线调试时反查原理图插错线，**单次 `Ctrl + Z` 撤销** |
+| **🕳️ ⑥ 零碰撞 GND 法拉第屏蔽 & 地过孔阵**<br/>`STITCH_GND_VIAS` / `finish stitch-vias` | 全层避障空间哈希（严避所有焊盘、走线、非 GND 铜条与既有过孔）+ `PCB_PrimitiveVia.create` | 自动沿板框周界与内部开阔 GND 铜皮铺设屏蔽与热过孔阵，**经官方原生 DRC 实测 `0` 违例，单次 `Ctrl + Z` 撤销** |
+| **🎨 ⑦ 零 DRC 四色沉金二次元 / 徽章痛板**<br/>`ANIME_ART_STAMP` / `finish art` | 4×4 Bayer 半色调 + 裸焊盘/安装孔智能镂空 + GND 铜皮限定 24K 阻焊开窗 + `PCB_PrimitiveImage.create` | 内置零依赖赛博二次元萌宠徽章并支持任意外部 PNG/JPG（可选 Pillow），自动躲开所有焊盘与安装孔、仅在安全 GND 铜皮内开窗露 24K 沉金高光（支持导出哑光黑金仿真预览 PNG），**原生 DRC `0` 违例，单次 `Ctrl + Z` 撤销** |
+| **🚀 ⑧ 投板前 10 秒总闸门**<br/>`PRE_TAPEOUT_GATE` | 串联 `audit` + `schdiff` + `layout-check` + `quality` + 活体 `rebuildAllCopperRegions()` + 官方 `pcb_Drc.check` | 一键跑完离线 15 关、6 维卓越度门禁与官方原生 DRC，输出 `GO` / `NO-GO` / `NO-GO_REBUILD_FROM_ZERO` 裁决，失败自动在画布画红笔靶心 |
 
 > **语音 / 自然语言直控与 `dsh` Computer Use 协同**：配套零依赖 Windows 悬浮语音驾驶舱（`tools/启动_dsh语音控嘉立创.ps1`）及 `DeepSeek Harness (dsh)` 零基础安装与开启电脑控制全攻略，详见 **[docs/DSH_COMPUTER_USE_PLAYBOOK.md](./docs/DSH_COMPUTER_USE_PLAYBOOK.md)**。
 
@@ -142,10 +145,13 @@ jlc-xray-guard schdiff <工程路径>
 jlc-xray-guard layout-check <工程路径>
 jlc-xray-guard quality <工程路径>
 
-# 4. 自然语言活体直控嘉立创 EDA（自动匹配工程并执行 5 项官方 API 自动化）
+# 4. 自然语言活体直控 & 4 项瑞士军刀收尾工具（均支持单次 Ctrl+Z 撤销）
 jlc-xray-guard do "跑一遍投板前总闸门检查" --project <工程路径>
 jlc-xray-guard do "分屏对照原理图和PCB，定位到 U1" --project <工程路径>
-jlc-xray-guard do "一键整理丝印" --project <工程路径>
+jlc-xray-guard finish silk <工程路径> --mode dense_minimal --live   # 极简大厂级丝印排版 V2
+jlc-xray-guard finish pin-labels <工程路径> --live                   # 接插件自动功能丝印贴标
+jlc-xray-guard finish stitch-vias <工程路径> --pitch 4.0 --live      # 零碰撞 GND 屏蔽过孔阵
+jlc-xray-guard finish art <工程路径> --side bottom --preview out/art.png --live  # 零 DRC 沉金二次元痛板
 
 # 5. 启动双向实时联动 2D X-Ray 审板台（默认隐藏铺铜，支持保存后自动热刷新）
 jlc-xray-guard studio --root <工程父目录>
@@ -189,7 +195,7 @@ jlc-xray-guard bundle <工程路径> -o out/studio.html
 
 ---
 
-## 五、核心架构、多引擎交叉验证与 20 条完整命令
+## 五、核心架构、多引擎交叉验证与 21 条完整命令
 
 所有子系统采用**高内聚、低耦合独立子包**设计（由 `test_module_decoupling_boundaries` 单测自动守护边界），既可协同闭环，也可按需裁剪复用。关于离线引擎与嘉立创官方原生 DRC 如何形成三层纵深防御（以及可选外部跨工具复核思路），详见 **[多引擎交叉验证架构解析](./docs/MULTI_ENGINE_CASE_STUDY.md)**。
 
@@ -216,12 +222,12 @@ flowchart TB
       PH["physics/ (可选 numpy/scipy)<br/>Laplace 压降 · 2.5D 热 · FDTD 电磁 · LTspice"]
       NT["native/ (可选跨平台 C++20)<br/>3.5ms 连续间距 · 8.7ms 铜颈 · 68.5M/s 布局"]
       EX["eda_exec/ + lceda_bridge<br/>5ms API 防幻觉 lint · invoke · lcsc · pack · drc"]
-      LV["live_commander + studio_server<br/>嘉立创 v4.1 活体双向同步 · 5 项官方 API 自动化"]
+      LV["live_commander + finishing + studio_server<br/>嘉立创 v4.1 活体同步 · 丝印/贴标/地孔/沉金痛板"]
     end
 
     subgraph OUT["③ 零外链交互可视化 & 全模型统一出口"]
       VIS["report / view3d / bundle / studio / sim_lab<br/>单文件离线 HTML · GitHub Pages 五合一驾驶舱"]
-      CLI["Unified CLI (20 命令) · Python SDK · 语音驾驶舱<br/>AGENTS.md · 任意 AI Agent / dsh 零配置直驱"]
+      CLI["Unified CLI (21 命令) · Python SDK · 语音驾驶舱<br/>AGENTS.md · 任意 AI Agent / dsh 零配置直驱"]
     end
 
     IN --> P1 & CY & PH & EX & LV
@@ -242,7 +248,7 @@ flowchart TB
 | **防幻觉静态 `lint` & 隔离出包 (`eda_exec`)** | ❌ 运行后才报错 | ❌ 手动导出核验 | ✅ **5 ms 静态验 `eda.*` API + 隔离导出 Gerber/BOM/CPL 验哈希** |
 
 <details>
-<summary>📋 <b>点此展开：全部 20 条 CLI 命令速查表</b></summary>
+<summary>📋 <b>点此展开：全部 21 条 CLI 命令速查表</b></summary>
 
 | 命令 | 所属解耦模块 | 一句话用途 |
 | :--- | :---: | :--- |
@@ -251,7 +257,8 @@ flowchart TB
 | `iso <path>` | `isomorphism` | 单独运行 G45 6-Hop 多通道复用电路同构证明 |
 | `layout-check <path>` | `courtyard` | 离线 L1 塑封体 + L2 纯黄框正向布局门禁，输出正交 `push` 避让向量 |
 | `quality <path>` | `quality` | 6 维布局布线卓越度审查（绕行/过孔/参考面/跨距/卫生/拥挤），不过关熔断 `REBUILD_FROM_ZERO` |
-| `do "<instruction>"` | `live_commander` | 自然语言/语音路由直控嘉立创 EDA（标错/分屏/X光/丝印/总闸门/3D/铺铜） |
+| `finish <subtool> <path>` | `finishing` | 4 项投板前瑞士军刀：`silk`（丝印 V2）/ `pin-labels`（排针贴标）/ `stitch-vias`（地孔阵）/ `art`（零 DRC 沉金二次元痛板），加 `--live` 原子注入嘉立创 |
+| `do "<instruction>"` | `live_commander` | 自然语言/语音路由直控嘉立创 EDA（标错/分屏/X光/丝印/贴标/地孔/痛板/总闸门/3D/铺铜） |
 | `studio` | `studio_server` | 启动本地双向实时联动 2D X-Ray 审板台 HTTP 服务（支持局域网平板） |
 | `sim <path> -o lab.html` | `physics` *(可选)* | 4 求解器多物理场数值仿真（Laplace / 2.5D 热 / FDTD 电磁 / LTspice） |
 | `report <path> -o <html>` | `report_builder` | 导出零外链交互体检报告（门禁面板 + 板厂阈值滑块 + SCH 对账） |

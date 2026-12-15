@@ -1192,6 +1192,121 @@ class TestJlcXrayGuard(unittest.TestCase):
             self.assertTrue(res["pass"], f"Expected pattern {pattern!r} to waive shared NTC")
             self.assertEqual(len(res["waived"]), 1)
 
+    def test_finishing_module_decoupling_and_zero_hard_deps(self) -> None:
+        import ast
+
+        fin_path = REPO_ROOT / "src" / "jlc_xray_guard" / "finishing.py"
+        tree = ast.parse(fin_path.read_text(encoding="utf-8"))
+        top_imports: set[str] = set()
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top_imports.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top_imports.add(node.module.split(".")[0])
+        # Zero third-party hard dependencies and strictly decoupled from live_commander / studio_server / physics
+        forbidden = {"PIL", "numpy", "scipy", "live_commander", "studio_server", "physics", "quality", "rules_gate"}
+        self.assertTrue(top_imports.isdisjoint(forbidden), f"Unexpected top-level imports: {top_imports & forbidden}")
+
+    def test_finishing_4_microtools_planners_and_cli(self) -> None:
+        from jlc_xray_guard.finishing import (
+            plan_anime_art_stamp,
+            plan_connector_pin_labels,
+            plan_gnd_stitching_vias,
+            plan_tidy_silkscreen_v2,
+            shorten_net_for_silkscreen,
+        )
+
+        # 1. Net shortener sanity
+        self.assertEqual(shorten_net_for_silkscreen("GND"), "G")
+        self.assertEqual(shorten_net_for_silkscreen("UART2_TX"), "TX2")
+        self.assertEqual(shorten_net_for_silkscreen("SWDIO"), "DIO")
+        self.assertEqual(shorten_net_for_silkscreen("USB_DP"), "D+")
+        self.assertEqual(shorten_net_for_silkscreen("M3_PWM"), "M3")
+
+        esc_dir = EXAMPLES / "esc_4in1_6layer_65x65"
+        esc_board = extract_from_path(esc_dir)
+
+        # 2. Silkscreen V2 (all & dense_minimal) via CLI
+        p_silk = _run_cli("finish", "silk", str(esc_dir), "--mode", "dense_minimal", "--json")
+        self.assertEqual(p_silk.returncode, 0, p_silk.stderr)
+        d_silk = json.loads(p_silk.stdout)
+        self.assertTrue(d_silk["ok"])
+        self.assertGreater(d_silk["summary"]["planned_hidden"], 0)
+        self.assertGreater(d_silk["summary"]["pad_and_text_clean"], 0)
+
+        p_silk_all = plan_tidy_silkscreen_v2(esc_board, mode="all")
+        self.assertEqual(p_silk_all["summary"]["planned_hidden"], 0)
+        self.assertGreater(p_silk_all["summary"]["array_groups_detected"], 0)
+
+        # 3. Connector pin labels via CLI
+        p_pin = _run_cli("finish", "pin-labels", str(esc_dir), "--json")
+        self.assertEqual(p_pin.returncode, 0, p_pin.stderr)
+        d_pin = json.loads(p_pin.stdout)
+        self.assertTrue(d_pin["ok"])
+        self.assertGreaterEqual(d_pin["summary"]["connectors_labeled"], 1)
+        self.assertGreaterEqual(d_pin["summary"]["labels_planned"], 2)
+
+        # 4. Collision-free GND stitching vias (verify zero overlap with non-GND copper fills!)
+        p_via = _run_cli("finish", "stitch-vias", str(esc_dir), "--pitch", "4.0", "--json")
+        self.assertEqual(p_via.returncode, 0, p_via.stderr)
+        d_via = json.loads(p_via.stdout)
+        self.assertTrue(d_via["ok"])
+        self.assertGreater(d_via["summary"]["vias_planned"], 0)
+        # Verify planned vias respect clearance from all existing vias
+        existing_vias = [(float(v["x"]), float(v["y"])) for v in esc_board.get("vias") or []]
+        for nv in d_via["vias"]:
+            nx, ny = float(nv["x_mm"]), float(nv["y_mm"])
+            for ex, ey in existing_vias:
+                self.assertGreaterEqual((nx - ex) ** 2 + (ny - ey) ** 2, 0.55 ** 2)
+
+        # 5. Zero-DRC 4-tone ENIG anime art stamp (built-in zero-dep cyber-cat mascot + 24K gold mask)
+        p_art = _run_cli("finish", "art", str(esc_dir), "--side", "bottom", "--json")
+        self.assertEqual(p_art.returncode, 0, p_art.stderr)
+        d_art = json.loads(p_art.stdout)
+        self.assertTrue(d_art["ok"])
+        self.assertEqual(d_art["art_source"], "builtin_chibi_cyber_mascot")
+        self.assertEqual(d_art["layers"], {"silk": 4, "gold_mask": 6})
+        self.assertTrue(d_art["summary"]["drc_safe_knockout"])
+        self.assertGreater(d_art["summary"]["silk_merged_rects"], 100)
+        self.assertGreater(d_art["summary"]["gold_merged_rects"], 20)
+        # Verify upright local Y bounds inside ComplexPolygon ([0, h_mil]) via direct planner call
+        art_direct = plan_anime_art_stamp(esc_board, side="bottom", include_gold_highlights=True)
+        h_mil = float(art_direct["size_mil"][1])
+        ys = [poly[1] for poly in art_direct["silk_polygons"]]
+        self.assertGreaterEqual(min(ys), 0.0)
+        self.assertLessEqual(max(ys), h_mil + 0.1)
+
+        # Also exercise plan_connector_pin_labels & plan_gnd_stitching_vias & plan_anime_art_stamp directly
+        self.assertTrue(plan_connector_pin_labels(esc_board)["ok"])
+        self.assertTrue(plan_gnd_stitching_vias(esc_board)["ok"])
+        self.assertTrue(plan_anime_art_stamp(esc_board, include_gold_highlights=False)["summary"]["gold_merged_rects"] == 0)
+
+    def test_live_commander_finishing_4tools_intent_parsing(self) -> None:
+        from jlc_xray_guard.live_commander import parse_intent
+
+        it1 = parse_intent("一键整理丝印")
+        self.assertEqual(it1.actions, ["TIDY_SILKSCREEN"])
+        self.assertEqual(it1.silk_mode, "all")
+
+        it2 = parse_intent("切极简丝印隐藏0402丝印")
+        self.assertEqual(it2.actions, ["TIDY_SILKSCREEN"])
+        self.assertEqual(it2.silk_mode, "dense_minimal")
+
+        it3 = parse_intent("给所有接插件自动排针贴标")
+        self.assertEqual(it3.actions, ["LABEL_CONNECTOR_PINS"])
+
+        it4 = parse_intent("一键打地孔阵加屏蔽过孔")
+        self.assertEqual(it4.actions, ["STITCH_GND_VIAS"])
+
+        it5 = parse_intent("背面加个二次元痛板")
+        self.assertEqual(it5.actions, ["ANIME_ART_STAMP"])
+        self.assertEqual(it5.art_side, "bottom")
+
+        it6 = parse_intent("正面贴个二次元徽章")
+        self.assertEqual(it6.actions, ["ANIME_ART_STAMP"])
+        self.assertEqual(it6.art_side, "top")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@
 请阅读仓库根目录的 AGENTS.md 与 README.md，帮我完成 jlc-eda-xray-guard 的本地配置与自检：
 1. 检查 Python 版本（>=3.10）并以可编辑模式安装（或配置 PYTHONPATH=src）；
 2. 运行 `jlc-xray-guard doctor` 汇报官方 lceda-pro CLI 与可选 C++20 原生内核状态；
-3. 运行 `python -m unittest discover -s tests -v`（Windows 用 `py -X utf8 -m unittest discover -s tests -v`）确认全部 57 项单测通过；
+3. 运行 `python -m unittest discover -s tests -v`（Windows 用 `py -X utf8 -m unittest discover -s tests -v`）确认全部 60 项单测通过；
 4. 用简洁表格输出环境状态与最常用的 6 条命令。
 ```
 
@@ -99,4 +99,17 @@
 2. 严格执行「禁止局部修补烂布局布线」工程铁律：
    - 若判定 `REBUILD_FROM_ZERO`（`allow_local_patch = false`），严禁给出局部挪件或单线修补方案——保留已冻结的原理图，直接输出面向重头构建的架构根因修正清单（如主控旋转朝向、ESD 与接口直通轴线、内层参考地完整保护方案）；
    - 仅当判定 `EXCELLENT_PASS`（S/A 级且 0 结构硬伤）时，方可放行进入投板前最终核验。
+```
+
+---
+
+## 模板 9：发厂前 4 项瑞士军刀精修（丝印 V2 / 排针贴标 / 地孔阵 / 零 DRC 沉金二次元痛板）
+
+```text
+请先确认 `<工程路径>` 已通过 `audit` 与 `quality`，然后按顺序执行发厂前精修收尾（所有操作均经原子命令组写入，支持单次 Ctrl+Z 撤销）：
+1. 运行 `jlc-xray-guard finish silk <路径> --mode dense_minimal --live --json` 统一紧凑字高并清理高密 0402/0603 阻容丝印；
+2. 运行 `jlc-xray-guard finish pin-labels <路径> --live --json` 为全部接插件/排针自动标注 `5V/G/TX/RX/DIO/CLK` 引脚丝印；
+3. 运行 `jlc-xray-guard finish stitch-vias <路径> --pitch 4.0 --live --json` 沿板框与开阔 GND 铜皮补充零碰撞法拉第屏蔽过孔；
+4. 运行 `jlc-xray-guard finish art <路径> --side bottom --preview out/enig_art_preview.png --live --json` 在背面安全区生成自动避让裸焊盘与安装孔的 4 色沉金痛板（或传 `--image <你的PNG>` 定制专属图案）；
+5. 全部完成后执行 `jlc-xray-guard do "跑一遍投板前总闸门检查" --project <路径>` 核验官方原生 DRC 为 0 违例。
 ```

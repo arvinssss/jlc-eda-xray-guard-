@@ -458,6 +458,79 @@ def _cmd_quality(args: argparse.Namespace) -> int:
     return 0 if res["pass"] else 2
 
 
+def _cmd_finish(args: argparse.Namespace) -> int:
+    from .finishing import (
+        plan_anime_art_stamp,
+        plan_connector_pin_labels,
+        plan_gnd_stitching_vias,
+        plan_tidy_silkscreen_v2,
+    )
+    from .live_commander import (
+        label_connector_pins_live,
+        stamp_anime_art_live,
+        stitch_gnd_vias_live,
+        tidy_silkscreen_live,
+    )
+
+    proj = Path(args.project).resolve()
+    eprj3 = proj if proj.is_file() and proj.suffix.lower() == ".eprj3" else next(iter(sorted(proj.glob("*.eprj3"))), None) if proj.is_dir() else None
+    tool = args.tool
+
+    if args.apply_live:
+        if eprj3 is None:
+            print(f"[ERROR] --apply-live requires an .eprj3 project folder/file: {proj}", file=sys.stderr)
+            return 2
+        if tool == "silk":
+            res = tidy_silkscreen_live(eprj3, mode=args.mode, save=args.save, lceda_bin=args.lceda_bin)
+        elif tool == "pin-labels":
+            res = label_connector_pins_live(eprj3, save=args.save, lceda_bin=args.lceda_bin)
+        elif tool == "stitch-vias":
+            res = stitch_gnd_vias_live(eprj3, gnd_net=args.gnd_net, pitch_mm=args.pitch, save=args.save, lceda_bin=args.lceda_bin)
+        else:
+            res = stamp_anime_art_live(
+                eprj3,
+                image_path=args.image,
+                side=args.side,
+                include_gold_highlights=not args.no_gold,
+                preview_png=args.preview,
+                save=args.save,
+                lceda_bin=args.lceda_bin,
+            )
+    else:
+        if tool == "silk":
+            res = plan_tidy_silkscreen_v2(proj, mode=args.mode)
+        elif tool == "pin-labels":
+            res = plan_connector_pin_labels(proj)
+        elif tool == "stitch-vias":
+            res = plan_gnd_stitching_vias(proj, gnd_net=args.gnd_net, pitch_mm=args.pitch)
+        else:
+            res = plan_anime_art_stamp(
+                proj,
+                image_path=args.image,
+                side=args.side,
+                include_gold_highlights=not args.no_gold,
+                preview_png=args.preview,
+            )
+
+    if args.json:
+        # Omit huge polygon arrays in CLI JSON unless planning explicitly needs summary; keep compact summary + counts
+        out_obj = {k: v for k, v in res.items() if k not in ("silk_polygons", "gold_mask_polygons")}
+        if "silk_polygons" in res:
+            out_obj["silk_polygon_count"] = len(res["silk_polygons"])
+            out_obj["gold_mask_polygon_count"] = len(res.get("gold_mask_polygons") or [])
+        print(json.dumps(out_obj, ensure_ascii=False, indent=2))
+    else:
+        print(f"Finish Tool [{tool}] | Project: {proj.name} | Live: {args.apply_live} | OK: {res.get('ok')}")
+        print(f"  Summary: {res.get('summary') or res.get('planSummary')}")
+        if res.get("undoableWithCtrlZ"):
+            print("  Undo   : Single-tap Ctrl+Z reverts the entire batch atomically.")
+        if res.get("preview_png") or res.get("previewPng"):
+            print(f"  Preview: {res.get('preview_png') or res.get('previewPng')}")
+    if not res.get("ok"):
+        return 4 if "lceda-pro" in str(res.get("error", "")) else 2
+    return 0
+
+
 def _cmd_plan(args: argparse.Namespace) -> int:
     if args.catalog:
         if args.json:
@@ -666,6 +739,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_qual.add_argument("--no-layout", action="store_true", help="Skip courtyard layout-check pillar")
     p_qual.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     p_qual.set_defaults(func=_cmd_quality)
+
+    p_fin = sub.add_parser(
+        "finish",
+        help="Pre-tapeout Swiss-Army micro-tools: silk (V2 tidy), pin-labels (connector pinout), stitch-vias (GND shield), art (DRC-safe ENIG anime art)",
+    )
+    p_fin.add_argument("tool", choices=["silk", "pin-labels", "stitch-vias", "art"], help="Finishing micro-tool to run")
+    p_fin.add_argument("project", help="Path to .eprj3 folder, .eprj3 file, .epcb2, or .epro2")
+    p_fin.add_argument("--apply-live", action="store_true", help="Apply directly inside live EasyEDA Pro (1-tap Ctrl+Z undoable)")
+    p_fin.add_argument("--mode", choices=["all", "dense_minimal"], default="all", help="Silkscreen V2 mode (default: all)")
+    p_fin.add_argument("--gnd-net", default="GND", help="Ground net name for stitch-vias (default: GND)")
+    p_fin.add_argument("--pitch", type=float, default=3.5, help="Perimeter via pitch in mm for stitch-vias (default: 3.5)")
+    p_fin.add_argument("--image", default=None, help="Optional PNG/JPG image path for `art` (defaults to built-in cyber mascot)")
+    p_fin.add_argument("--side", choices=["bottom", "top"], default="bottom", help="Target PCB side for `art` (default: bottom)")
+    p_fin.add_argument("--no-gold", action="store_true", help="Silkscreen-only mode for `art` (skip 24K gold mask highlights)")
+    p_fin.add_argument("--preview", default=None, help="Optional output PNG path for matte-black gold preview (`art`)")
+    p_fin.add_argument("--save", action="store_true", help="Save PCB after --apply-live (default: unsaved so Ctrl+Z is trivial)")
+    p_fin.add_argument("--lceda-bin", default=None, help="Override path to lceda-pro binary")
+    p_fin.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    p_fin.set_defaults(func=_cmd_finish)
 
     p_pln = sub.add_parser("plan", help="Generate/validate curated FC spec with red/black part tiers & F405 pin map")
     p_pln.add_argument("--catalog", action="store_true", help="Print the curated part tier catalog and exit")

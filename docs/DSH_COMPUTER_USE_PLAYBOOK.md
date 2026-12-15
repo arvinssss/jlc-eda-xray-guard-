@@ -154,12 +154,13 @@ jlc-xray-guard do "恢复铺铜看看 3D 视图" --project <你的工程路径>
 3. 按 Shift+B 重建铺铜、Ctrl+S 保存，最后执行 `jlc-xray-guard do "跑一遍投板前总闸门检查" --project <路径>` 确认碰撞与 DRC 全部归零后截图汇报。
 ```
 
-### 场景 C · 发厂前终极总闸门 + 生产文件出包
+### 场景 C · 发厂前精修（丝印 V2 / 排针贴标 / 地孔阵 / 沉金痛板）+ 终极总闸门 + 生产出包
 ```text
-请按 AGENTS.md 执行发厂前最终验收：
-1. 运行 `jlc-xray-guard do "跑一遍投板前总闸门检查" --project <你的工程路径>` 并核验 `audit`、`schdiff`、`layout-check` 与官方原生 DRC 全绿；
-2. 切到嘉立创 EDA 执行顶/底层与 3D 预览多角度视觉核查；
-3. 确认无误后运行 `jlc-xray-guard pack <你的工程路径> -o out/fab --json` 导出 Gerber / BOM / CPL 并核验 SHA-256 哈希。
+请按 AGENTS.md 执行发厂前精修与最终验收：
+1. 按需运行 `jlc-xray-guard finish silk --mode dense_minimal --live`、`finish pin-labels --live`、`finish stitch-vias --live` 与 `finish art --side bottom --live`（均支持单次 Ctrl+Z 完整撤销）；
+2. 运行 `jlc-xray-guard do "跑一遍投板前总闸门检查" --project <你的工程路径>` 并核验 `audit`、`schdiff`、`layout-check`、`quality` 与官方原生 DRC 全绿；
+3. 切到嘉立创 EDA 执行顶/底层与 3D 预览多角度视觉核查；
+4. 确认无误后运行 `jlc-xray-guard pack <你的工程路径> -o out/fab --json` 导出 Gerber / BOM / CPL 并核验 SHA-256 哈希。
 ```
 
 ---

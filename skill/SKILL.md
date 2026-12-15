@@ -50,12 +50,23 @@ Never declare a PCB layout or revision clean without verifiable command output.
    ```
    - Evaluates signal detour ratio (`Q1`), point-to-point via discipline (`Q2`), inner poured reference-plane integrity (`Q3`), diff-pair/crystal/buck span geometry (`Q4`), routing geometric hygiene (`Q5`), and placement congestion (`Q6`). Returns `EXCELLENT_PASS` (exit `0`) or `REBUILD_FROM_ZERO` (`allow_local_patch = false`, exit `2`) — never locally patch a board that fails structural excellence.
 
-4. **Live EasyEDA Pro v4.1 Automation & Pre-Tapeout Master Gate (`live_commander`)**
+5. **Pre-Tapeout Swiss-Army Finishing Micro-Tools (`finishing` · Single `Ctrl+Z` Undoable, 0 Native DRC)**
+   ```bash
+   jlc-xray-guard finish silk <project_dir> --mode dense_minimal --live --json     # Factory-grade Silkscreen V2
+   jlc-xray-guard finish pin-labels <project_dir> --live --json                    # Connector pin-function labels
+   jlc-xray-guard finish stitch-vias <project_dir> --pitch 4.0 --live --json       # Collision-free GND Faraday vias
+   jlc-xray-guard finish art <project_dir> --side bottom --preview out/art.png --live --json # 4-tone ENIG anime art
+   ```
+
+6. **Live EasyEDA Pro v4.1 Automation & Pre-Tapeout Master Gate (`live_commander`)**
    ```bash
    jlc-xray-guard do "画布标红所有错件" --project <project_dir> --json
    jlc-xray-guard do "分屏对照原理图和PCB，定位到 U1" --project <project_dir> --json
    jlc-xray-guard do "X光单层聚焦顶层" --project <project_dir> --json
-   jlc-xray-guard do "一键整理丝印" --project <project_dir> --json
+   jlc-xray-guard do "极简丝印" --project <project_dir> --json
+   jlc-xray-guard do "给接插件自动排针贴标" --project <project_dir> --json
+   jlc-xray-guard do "一键打地孔阵" --project <project_dir> --json
+   jlc-xray-guard do "背面加个二次元痛板" --project <project_dir> --json
    jlc-xray-guard do "跑一遍投板前总闸门检查" --project <project_dir> --json
    ```
 

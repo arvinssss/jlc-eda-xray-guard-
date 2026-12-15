@@ -2102,6 +2102,9 @@
       }
     });
     $('btnLcedaSilk').addEventListener('click', () => runLcedaQuickAction('整理丝印'));
+    $('btnLcedaPinLbl').addEventListener('click', () => runLcedaQuickAction('排针贴标'));
+    $('btnLcedaStitch').addEventListener('click', () => runLcedaQuickAction('铺设地过孔阵'));
+    $('btnLcedaArt').addEventListener('click', () => runLcedaQuickAction('背面二次元痛板'));
     $('btnLcedaGate').addEventListener('click', () => runLcedaQuickAction('跑一遍投板前总闸门检查'));
     $('btnLceda3D').addEventListener('click', () => runLcedaQuickAction('看看 3D 视图'));
     $('btnLanQr').addEventListener('click', openLanQrModal);
@@ -2155,6 +2158,9 @@
           $('btnLcedaSplit').style.display = '';
           $('btnLcedaXray').style.display = '';
           $('btnLcedaSilk').style.display = '';
+          $('btnLcedaPinLbl').style.display = '';
+          $('btnLcedaStitch').style.display = '';
+          $('btnLcedaArt').style.display = '';
           $('btnLcedaGate').style.display = '';
           $('btnLceda3D').style.display = '';
         }
@@ -2333,9 +2339,11 @@
           const v = gateStep.result.verdict;
           const msg = v === 'GO'
             ? `🟢 投板总闸门放行 GO (${gateStep.result.elapsedSec}s) · 离线与官方 DRC 全绿！`
-            : (v === 'GO_WITH_LAYOUT_ADVISORIES'
-              ? `🟡 投板电气放行 (${gateStep.result.elapsedSec}s) · 原生 DRC 与离线电气 0 错（含少量布局间距建议）`
-              : `🔴 投板总闸门拦截 NO-GO · 发现 ${gateStep.result.errorPointsCount} 处错点（已在嘉立创画布标红）`);
+            : (v === 'NO-GO_REBUILD_FROM_ZERO'
+              ? `🛑 触发重头来熔断 NO-GO_REBUILD_FROM_ZERO · 布局/布线未达卓越门槛，严禁局部打补丁！`
+              : (v === 'GO_WITH_LAYOUT_ADVISORIES'
+                ? `🟡 投板电气放行 (${gateStep.result.elapsedSec}s) · 原生 DRC 与离线电气 0 错（含少量布局间距建议）`
+                : `🔴 投板总闸门拦截 NO-GO · 发现 ${gateStep.result.errorPointsCount} 处错点（已在嘉立创画布标红）`));
           showSyncToast(msg, v === 'GO' ? 'ok' : (v === 'GO_WITH_LAYOUT_ADVISORIES' ? 'warn' : 'err'), 5500);
           return true;
         }

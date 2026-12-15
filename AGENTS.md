@@ -16,7 +16,7 @@ This repository is **100% model-agnostic and tool-agnostic**. Any AI coding agen
 | `2` | `FAIL` (real electrical / geometry / DFM / 6-hop / SCH-vs-PCB / DRC violations or red-line block) | Report exact `rule_id`, `layer`, `net`, `xy_mm`, `reason`, `suggested_fix`. |
 | `4` | `UNKNOWN` / `NOT_BUILT` (`lceda-pro` or optional C++20 native lib missing) | Report honestly as unverified/not built; **NEVER treat `4` as `PASS`**. |
 
-## 3. Complete CLI Command Map (20 Decoupled Commands · Any EasyEDA Pro Board)
+## 3. Complete CLI Command Map (21 Decoupled Commands · Any EasyEDA Pro Board)
 
 Accepts `.eprj3` project folders, `.eprj3` files, standalone `.epcb2`, or `.epro2` archives. Core audit/reconciliation/courtyard/lint/live/view commands need **zero third-party pip packages**:
 
@@ -27,7 +27,8 @@ Accepts `.eprj3` project folders, `.eprj3` files, standalone `.epcb2`, or `.epro
 | `iso <path> --json` | Core G45 | Standalone G45 6-hop multi-channel isomorphism verifier (catches 0-DRC single-channel wiring bugs). |
 | `layout-check <path> --json` | `courtyard` | Offline L1 body (`layer48`) + L2 pure silk-box (`layer3 >= 0.10 mm`) placement gate returning orthogonal `push` escape vectors. |
 | `quality <path> --json` | `quality` | 6-pillar layout & routing excellence gate (detour ratio, via spam, inner-plane integrity, diff-pair/crystal/buck spans, routing hygiene, placement) — enforces `REBUILD_FROM_ZERO` (`allow_local_patch=False`) on structural failure. |
-| `do "<instruction>" --json` | `live_commander` | Natural-language / voice intent router driving live EasyEDA Pro v4.1 (`ANNOTATE_ERRORS`, `SPLIT_SCH_PCB`, `XRAY_LAYER`, `TIDY_SILKSCREEN`, `PRE_TAPEOUT_GATE`, non-destructive pour toggle, 3D/2D view). |
+| `finish <silk\|pin-labels\|stitch-vias\|art> <path> [--live] --json` | `finishing` | 4 pre-tapeout Swiss-army finishing planners (factory-grade Silkscreen V2 `all`/`dense_minimal`, connector pin-function labels, collision-free GND Faraday stitching vias, and zero-DRC 4-tone ENIG anime/emblem art stamp with exposed-pad knockout & 24K gold mask highlights); `--live` applies inside a single `Ctrl+Z` undoable EasyEDA Pro command group. |
+| `do "<instruction>" --json` | `live_commander` | Natural-language / voice intent router driving live EasyEDA Pro v4.1 (`ANNOTATE_ERRORS`, `SPLIT_SCH_PCB`, `XRAY_LAYER`, `TIDY_SILKSCREEN`, `LABEL_CONNECTOR_PINS`, `STITCH_GND_VIAS`, `ANIME_ART_STAMP`, `PRE_TAPEOUT_GATE`, non-destructive pour toggle, 3D/2D view). |
 | `studio --root <dir>` | `studio_server` | Launch live local 2D X-Ray Audit Studio with bidirectional EasyEDA Pro sync (cross-probe, pour visibility sync, ETag hot-reload). |
 | `sim <path> -o lab.html --json` | `physics` *(opt numpy/scipy)* | 4-solver numerical multi-physics lab (2D Laplace copper IR-drop, 2.5D DELPHI thermal, 3D PEEC/2D FDTD EMI, optional LTspice) + zero-CDN HTML lab. |
 | `report <path> -o out.html` | Visual | Generate standalone zero-CDN interactive HTML report (audit gates + live board-house threshold sliders + SCH diff + diagnostics). |
