@@ -10,7 +10,7 @@
 请阅读仓库根目录的 AGENTS.md 与 README.md，帮我完成 jlc-eda-xray-guard 的本地配置与自检：
 1. 检查 Python 版本（>=3.10）并以可编辑模式安装（或配置 PYTHONPATH=src）；
 2. 运行 `jlc-xray-guard doctor` 汇报官方 lceda-pro CLI 与可选 C++20 原生内核状态；
-3. 运行 `python -m unittest discover -s tests -v`（Windows 用 `py -X utf8 -m unittest discover -s tests -v`）确认全部 53 项单测通过；
+3. 运行 `python -m unittest discover -s tests -v`（Windows 用 `py -X utf8 -m unittest discover -s tests -v`）确认全部 55 项单测通过；
 4. 用简洁表格输出环境状态与最常用的 6 条命令。
 ```
 
@@ -87,4 +87,16 @@
 1. 通道 A（离线底座 + 官方活体 API）：运行 `jlc-xray-guard do "跑一遍投板前总闸门检查" --project <工程路径> --json`，若检出缺陷自动执行画布红笔标错，并按需分屏对照原理图与 PCB；
 2. 通道 B（Computer Use 桌面视觉协同）：严禁点击自动布局/自动布线，严禁鼠标盲拖细间距件；按 Ctrl+F 跳到关键问题位号放大核查，如需挪件一律在右侧属性面板键入精确毫米坐标，改后按 Shift+B 重建铺铜并保存；
 3. 全部复核清零后，切到 2D 分区微距与 3D 预览截图汇报最终人工目检结论。
+```
+
+---
+
+## 模板 8：布局布线卓越度审查与「不过关重头来」熔断决策
+
+```text
+请对嘉立创工程 `<工程路径>` 执行 `jlc-xray-guard quality <路径> --json` 布局布线卓越度审查（6 大维度：信号绕行倍率、点对点过孔纪律、内层参考面完整度、差分/晶振/开关环跨距、走线几何卫生度、布局拥挤度）：
+1. 汇报总分、等级（S/A/B/C/D/F）、6 柱分项得分与每项结构性失败明细；
+2. 严格执行「禁止局部修补烂布局布线」工程铁律：
+   - 若判定 `REBUILD_FROM_ZERO`（`allow_local_patch = false`），严禁给出局部挪件或单线修补方案——保留已冻结的原理图，直接输出面向重头构建的架构根因修正清单（如主控旋转朝向、ESD 与接口直通轴线、内层参考地完整保护方案）；
+   - 仅当判定 `EXCELLENT_PASS`（S/A 级且 0 结构硬伤）时，方可放行进入投板前最终核验。
 ```

@@ -16,7 +16,7 @@ This repository is **100% model-agnostic and tool-agnostic**. Any AI coding agen
 | `2` | `FAIL` (real electrical / geometry / DFM / 6-hop / SCH-vs-PCB / DRC violations or red-line block) | Report exact `rule_id`, `layer`, `net`, `xy_mm`, `reason`, `suggested_fix`. |
 | `4` | `UNKNOWN` / `NOT_BUILT` (`lceda-pro` or optional C++20 native lib missing) | Report honestly as unverified/not built; **NEVER treat `4` as `PASS`**. |
 
-## 3. Complete CLI Command Map (19 Decoupled Commands · Any EasyEDA Pro Board)
+## 3. Complete CLI Command Map (20 Decoupled Commands · Any EasyEDA Pro Board)
 
 Accepts `.eprj3` project folders, `.eprj3` files, standalone `.epcb2`, or `.epro2` archives. Core audit/reconciliation/courtyard/lint/live/view commands need **zero third-party pip packages**:
 
@@ -26,6 +26,7 @@ Accepts `.eprj3` project folders, `.eprj3` files, standalone `.epcb2`, or `.epro
 | `schdiff <eprj3> --json` | Core SCH | Read-only `.esch2` parser + DSU netlist reconciliation vs PCB (missing refs/pins, net mismatches, unsynced nets, `SCH-PCB-DUPLICATE-PIN-CONFLICT`). |
 | `iso <path> --json` | Core G45 | Standalone G45 6-hop multi-channel isomorphism verifier (catches 0-DRC single-channel wiring bugs). |
 | `layout-check <path> --json` | `courtyard` | Offline L1 body (`layer48`) + L2 pure silk-box (`layer3 >= 0.10 mm`) placement gate returning orthogonal `push` escape vectors. |
+| `quality <path> --json` | `quality` | 6-pillar layout & routing excellence gate (detour ratio, via spam, inner-plane integrity, diff-pair/crystal/buck spans, routing hygiene, placement) — enforces `REBUILD_FROM_ZERO` (`allow_local_patch=False`) on structural failure. |
 | `do "<instruction>" --json` | `live_commander` | Natural-language / voice intent router driving live EasyEDA Pro v4.1 (`ANNOTATE_ERRORS`, `SPLIT_SCH_PCB`, `XRAY_LAYER`, `TIDY_SILKSCREEN`, `PRE_TAPEOUT_GATE`, non-destructive pour toggle, 3D/2D view). |
 | `studio --root <dir>` | `studio_server` | Launch live local 2D X-Ray Audit Studio with bidirectional EasyEDA Pro sync (cross-probe, pour visibility sync, ETag hot-reload). |
 | `sim <path> -o lab.html --json` | `physics` *(opt numpy/scipy)* | 4-solver numerical multi-physics lab (2D Laplace copper IR-drop, 2.5D DELPHI thermal, 3D PEEC/2D FDTD EMI, optional LTspice) + zero-CDN HTML lab. |
@@ -57,6 +58,8 @@ Accepts `.eprj3` project folders, `.eprj3` files, standalone `.epcb2`, or `.epro
 6. **Zero External Runtime Dependencies**: Core `src/jlc_xray_guard/` must remain 100% Python 3.10+ stdlib. Optional C++20 acceleration (`native/`) compiles cleanly on Windows (`.dll`), Linux (`.so`), and macOS (`.dylib`) via `python native/build.py`.
 7. **Live EasyEDA Pro Automation & Desktop Computer Use Hybrid Protocol**:
    - Follow [docs/DSH_COMPUTER_USE_PLAYBOOK.md](./docs/DSH_COMPUTER_USE_PLAYBOOK.md) and [docs/MULTI_ENGINE_CASE_STUDY.md](./docs/MULTI_ENGINE_CASE_STUDY.md): prefer deterministic `jlc-xray-guard` CLI & official `live_commander` APIs (Channel A) for `0.001 mm` measurements, canvas error markers, split-screen cross-probe, single-layer X-Ray, atomic silkscreen tidy, and pre-tapeout gates, paired with deterministic EasyEDA Pro shortcuts (`Ctrl+F`, exact Property Inspector numeric `X/Y/Rotation`, `Shift+B`, native DRC, `3D Preview`) when operating desktop GUI via `dsh` Computer Use (Channel B).
+8. **No Local Patching on Structural Layout/Routing Failure (`REBUILD_FROM_ZERO` Rule)**:
+   - Never locally patch or incrementally nudge traces/components on top of a structurally flawed placement or messy routing. Whenever `jlc-xray-guard quality <path> --json` returns `verdict = "REBUILD_FROM_ZERO"` (`allow_local_patch = False`, exit `2` — e.g., excessive detour/via spam, shattered inner reference planes, off-axis diff-pair/ESD/crystal floorplan, or systemic routing chaos), **preserve the frozen schematic and rebuild PCB placement and routing from scratch** starting from P0/P1/P2 triage and MCU/connector orientation planning. Only boards passing `EXCELLENT_PASS` (S/A grade, 0 structural fails) may receive minor non-structural polish (e.g., silkscreen tidy).
 
 ## 5. Self-Test Command (Run After Any Code Change)
 

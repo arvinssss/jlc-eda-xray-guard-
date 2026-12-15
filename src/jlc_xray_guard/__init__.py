@@ -7,6 +7,7 @@ from .fc_catalog import PART_CATALOG
 from .fc_planner import default_fc_spec, plan_flight_controller
 from .isomorphism import verify_board_isomorphism, verify_isomorphism
 from .lceda_bridge import doctor, run_headless_drc
+from .quality import evaluate_board_quality, run_quality_audit
 from .report_builder import build_audit_report_html, collect_board_report_entry
 from .rules_gate import check_manufacturing_geometry, check_trace_geometry, run_board_audit
 from .sch_diff import diff_sch_vs_pcb
@@ -25,6 +26,7 @@ __all__ = [
     "default_fc_spec",
     "diff_sch_vs_pcb",
     "doctor",
+    "evaluate_board_quality",
     "extract_3d_scene",
     "extract_from_path",
     "extract_project_sch",
@@ -33,6 +35,7 @@ __all__ = [
     "resolve_pcb_path",
     "run_board_audit",
     "run_headless_drc",
+    "run_quality_audit",
     "verify_board_isomorphism",
     "verify_isomorphism",
 ]

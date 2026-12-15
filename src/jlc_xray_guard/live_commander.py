@@ -261,9 +261,12 @@ def parse_intent(text: str) -> ParsedIntent:
         if act not in actions:
             actions.append(act)
 
-    # 0. High-level Pre-Tapeout Master Gate & Canvas Red-Pen Annotation / Split / X-Ray / Silkscreen Tidy
+    # 0. High-level Pre-Tapeout Master Gate, Layout/Routing Excellence Gate & Official Live Automations
     if any(k in low for k in ("投板体检", "投板总闸", "总闸门", "打板前检查", "放行检查", "tapeout", "preflight")):
         _add("PRE_TAPEOUT_GATE")
+
+    if any(k in low for k in ("布局布线质量", "布局布线评分", "布局评分", "布线评分", "卓越度", "烂不烂", "重头来", "quality")):
+        _add("QUALITY_GATE")
 
     if any(k in low for k in ("清除标记", "清标记", "清除红圈", "清红圈", "取消标红", "clear marker")):
         _add("CLEAR_MARKERS")
@@ -1702,6 +1705,11 @@ def run_pre_tapeout_gate_live(
     offline_audit_ok = bool(offline.get("audit", {}).get("pass"))
     offline_sch_ok = bool(offline.get("schdiff", {}).get("pass"))
     offline_layout_ok = bool(offline.get("layout-check", {}).get("pass"))
+    qual_blk = offline.get("quality") or {}
+    qual_pass = bool(qual_blk.get("pass", True))
+    qual_verdict = str(qual_blk.get("verdict") or "")
+    qual_score = qual_blk.get("score")
+    qual_grade = qual_blk.get("grade")
     native_ok = live_info.get("nativeDrcPass") is True
     # Note: shared-NTC ISO-6HOP waiver only affects esc_4in1 if unwaived; count fatal electrical errors cleanly
     aud_s = (offline.get("audit") or {}).get("summary") or {}
@@ -1712,7 +1720,10 @@ def run_pre_tapeout_gate_live(
         + int(aud_s.get("drill_collisions", 0))
         + int(aud_s.get("ortho_90_errors", 0))
     )
-    if native_ok and fatal_elec_errors == 0 and offline_sch_ok:
+    rebuild_required = (not qual_pass) or (qual_verdict == "REBUILD_FROM_ZERO")
+    if rebuild_required:
+        verdict = "NO-GO_REBUILD_FROM_ZERO"
+    elif native_ok and fatal_elec_errors == 0 and offline_sch_ok:
         verdict = "GO" if offline_layout_ok else "GO_WITH_LAYOUT_ADVISORIES"
     else:
         verdict = "NO-GO"
@@ -1720,7 +1731,9 @@ def run_pre_tapeout_gate_live(
         "ok": True,
         "action": "PRE_TAPEOUT_GATE",
         "verdict": verdict,
-        "readyForTapeout": verdict != "NO-GO",
+        "readyForTapeout": verdict in ("GO", "GO_WITH_LAYOUT_ADVISORIES"),
+        "rebuildFromZeroRequired": rebuild_required,
+        "allowLocalPatch": not rebuild_required,
         "elapsedSec": round(time.perf_counter() - t0, 2),
         "checks": {
             "nativeDrc": live_info,
@@ -1728,6 +1741,10 @@ def run_pre_tapeout_gate_live(
             "offlineFatalElectricalErrors": fatal_elec_errors,
             "offlineSchDiffPass": offline_sch_ok,
             "offlineLayoutCheckPass": offline_layout_ok,
+            "qualityExcellencePass": qual_pass,
+            "qualityScore": qual_score,
+            "qualityGrade": qual_grade,
+            "qualityVerdict": qual_verdict,
         },
         "errorPointsCount": len(offline.get("error_points") or []),
         "annotated": annotated,
@@ -1754,7 +1771,7 @@ def _run_offline_audit_bundle(project_dir: Path) -> dict[str, Any]:
             seen_pts.add(key)
             summary["error_points"].append({"x_mm": round(x, 3), "y_mm": round(y, 3), "r_mm": r_mm, "rule_id": rule_id, "reason": reason})
 
-    for cmd_name in ("audit", "schdiff", "layout-check"):
+    for cmd_name in ("audit", "schdiff", "layout-check", "quality"):
         try:
             p = subprocess.run(
                 [sys.executable, "-X", "utf8", "-m", "jlc_xray_guard", cmd_name, str(project_dir), "--json"],
@@ -1765,6 +1782,20 @@ def _run_offline_audit_bundle(project_dir: Path) -> dict[str, Any]:
         except subprocess.TimeoutExpired:
             parsed = {"error": f"{cmd_name} timed out"}
             rc = 124
+        if cmd_name == "quality":
+            summary["quality"] = {
+                "rc": rc,
+                "pass": rc == 0,
+                "score": parsed.get("score"),
+                "grade": parsed.get("grade"),
+                "verdict": parsed.get("verdict"),
+                "policy": parsed.get("policy"),
+                "summary": parsed.get("summary"),
+            }
+            for f in parsed.get("findings") or []:
+                if f.get("structural_fail"):
+                    _add_pt(f.get("xy_mm"), str(f.get("rule_id") or "quality"), str(f.get("reason") or ""), r_mm=1.6)
+            continue
         summary[cmd_name] = {"rc": rc, "pass": rc == 0, "summary": parsed.get("summary") or parsed.get("data")}
         for diag in parsed.get("diagnostics") or []:
             if diag.get("severity", "ERROR") == "ERROR":
@@ -1868,7 +1899,14 @@ def execute_command(
     audit_error_points: list[dict[str, Any]] = []
     hide_pours_flag = intent.hide_pours is not False
 
-    # Step A: Execute offline audit / web tools first if requested
+    # Step A: Execute offline audit / quality / web tools first if requested
+    if "QUALITY_GATE" in intent.actions:
+        from .quality import run_quality_audit
+        q_res = run_quality_audit(cand.folder)
+        report["steps"].append({"action": "QUALITY_GATE", "status": "DONE" if q_res["pass"] else "REBUILD_FROM_ZERO", "result": q_res})
+        if not q_res["pass"]:
+            report["ok"] = False
+
     if "AUDIT_BOARD" in intent.actions or "ANNOTATE_ERRORS" in intent.actions:
         aud = _run_offline_audit_bundle(cand.folder)
         top_audit_ref = aud.get("top_error_ref", "")

@@ -22,6 +22,7 @@ from .fc_planner import plan_flight_controller
 from .isomorphism import verify_isomorphism
 from .lceda_bridge import doctor as bridge_doctor, run_headless_drc
 from .native import native_status, run_native_board_audit
+from .quality import run_quality_audit
 from .report_builder import build_audit_report_html
 from .rules_gate import run_board_audit
 from .sch_diff import diff_sch_vs_pcb
@@ -428,6 +429,34 @@ def _cmd_do(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 2
 
 
+def _cmd_quality(args: argparse.Namespace) -> int:
+    res = run_quality_audit(
+        args.project,
+        allow_diffs=args.allow_diff,
+        skip_layout=args.no_layout,
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        pol = res["policy"]
+        ps = res["summary"]["pillar_scores"]
+        print(
+            f"Quality Gate | {Path(args.project).name} | Stage: {res['stage']} | "
+            f"Score: {res['score']:.1f}/100 ({res['grade']}) | Verdict: {res['verdict']}"
+        )
+        print(
+            "  Pillars : "
+            + " | ".join(f"{k}={v:.1f}" for k, v in ps.items())
+        )
+        for f in res["findings"]:
+            tag = "STRUCTURAL_FAIL" if f["structural_fail"] else f["severity"]
+            print(f"  [{tag:15s}] {f['rule_id']:24s} | {f['reason']}")
+            print(f"                    -> {f['rebuild_guidance']}")
+        print(f"  POLICY  : {pol['action']} (allow_local_patch={pol['allow_local_patch']})")
+        print(f"            {pol['message']}")
+    return 0 if res["pass"] else 2
+
+
 def _cmd_plan(args: argparse.Namespace) -> int:
     if args.catalog:
         if args.json:
@@ -626,6 +655,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_do.add_argument("--lceda-bin", default=None, help="Override path to lceda-pro binary")
     p_do.add_argument("--json", action="store_true", help="Output JSON")
     p_do.set_defaults(func=_cmd_do)
+
+    p_qual = sub.add_parser(
+        "quality",
+        help="Layout & routing excellence gate (6 pillars; enforces REBUILD_FROM_ZERO with no local patching on structural failure)",
+    )
+    p_qual.add_argument("project", help="Path to .eprj3 folder, .eprj3 file, .epcb2, or .epro2")
+    p_qual.add_argument("--allow-diff", action="append", default=[], help="Intentional shared-pin allowlist (e.g. U_M*.9)")
+    p_qual.add_argument("--no-layout", action="store_true", help="Skip courtyard layout-check pillar")
+    p_qual.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    p_qual.set_defaults(func=_cmd_quality)
 
     p_pln = sub.add_parser("plan", help="Generate/validate curated FC spec with red/black part tiers & F405 pin map")
     p_pln.add_argument("--catalog", action="store_true", help="Print the curated part tier catalog and exit")

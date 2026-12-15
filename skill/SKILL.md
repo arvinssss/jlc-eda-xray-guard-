@@ -15,6 +15,7 @@ Never declare a PCB layout or revision clean without verifiable command output.
 ## Hard Engineering Red Lines
 - **No Traditional Auto-Placers / Auto-Routers & No One-Click Black-Box Generation**: Never use Freerouting, EDA built-in auto-placement/auto-routing, or any end-to-end one-click schematic-to-Gerber generator. Every stage must produce frozen, auditable artifacts.
 - **Post-Schematic Electrical Triage & Partitioned 4-Step Layout Sign-Off**: Classify sub-circuits into **P0 Critical** (switching power loops, high-current/Kelvin sense, crystals, high-speed/differential pairs, sensitive sensors), **P1 Structural** (MCU fanout, buses, edge connectors), and **P2 Flexible** (LEDs, buttons) before placement. Verify every critical zone via **multi-script gates → senior LLM review → high-res zoomed close-up screenshots → human sign-off** before freezing.
+- **No Local Patching on Structural Failure (`REBUILD_FROM_ZERO`)**: Never locally patch traces or nudge parts on a structurally bad layout/routing. If `jlc-xray-guard quality <project_path> --json` returns `REBUILD_FROM_ZERO` (`allow_local_patch = false`, exit `2`), keep the frozen schematic and rebuild PCB placement/routing cleanly from scratch.
 
 ## Standard Closed-Loop Verification Procedure
 
@@ -42,6 +43,12 @@ Never declare a PCB layout or revision clean without verifiable command output.
    jlc-xray-guard layout-check <project_path> --json
    ```
    - Checks `layer48` body collisions + `layer3` pure silk-box clearance (`>= 0.10 mm`) + pad-under-body; use returned `push` vectors to resolve placement overlaps deterministically before routing.
+
+4. **6-Pillar Layout & Routing Excellence Gate (`REBUILD_FROM_ZERO` Enforcer)**
+   ```bash
+   jlc-xray-guard quality <project_path> --json
+   ```
+   - Evaluates signal detour ratio (`Q1`), point-to-point via discipline (`Q2`), inner poured reference-plane integrity (`Q3`), diff-pair/crystal/buck span geometry (`Q4`), routing geometric hygiene (`Q5`), and placement congestion (`Q6`). Returns `EXCELLENT_PASS` (exit `0`) or `REBUILD_FROM_ZERO` (`allow_local_patch = false`, exit `2`) — never locally patch a board that fails structural excellence.
 
 4. **Live EasyEDA Pro v4.1 Automation & Pre-Tapeout Master Gate (`live_commander`)**
    ```bash

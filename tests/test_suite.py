@@ -1055,6 +1055,88 @@ class TestJlcXrayGuard(unittest.TestCase):
         it_gate = parse_intent("跑一遍投板前总闸门检查")
         self.assertEqual(it_gate.actions, ["PRE_TAPEOUT_GATE"])
 
+    def test_quality_excellence_gate_and_rebuild_from_zero_policy(self) -> None:
+        from jlc_xray_guard.quality import evaluate_board_quality
+
+        # 1. Golden placement-stage board -> S-grade EXCELLENT_PASS (exit 0)
+        p_buck = _run_cli("quality", str(EXAMPLES / "buck_40v3a_module"), "--json")
+        self.assertEqual(p_buck.returncode, 0, p_buck.stderr)
+        d_buck = json.loads(p_buck.stdout)
+        self.assertTrue(d_buck["pass"])
+        self.assertEqual(d_buck["verdict"], "EXCELLENT_PASS")
+        self.assertEqual(d_buck["grade"], "S")
+        self.assertTrue(d_buck["policy"]["allow_local_patch"])
+
+        # 2. Golden 6-layer 255-part ESC -> S-grade EXCELLENT_PASS (exit 0)
+        p_esc = _run_cli("quality", str(EXAMPLES / "esc_4in1_6layer_65x65"), "--allow-diff", "U_M*.9", "--json")
+        self.assertEqual(p_esc.returncode, 0, p_esc.stderr)
+        d_esc = json.loads(p_esc.stdout)
+        self.assertTrue(d_esc["pass"])
+        self.assertEqual(d_esc["verdict"], "EXCELLENT_PASS")
+        self.assertGreaterEqual(d_esc["score"], 90.0)
+        self.assertEqual(d_esc["grade"], "S")
+
+        # 3. Legacy bad board -> REBUILD_FROM_ZERO (exit 2, allow_local_patch=False)
+        p_leg = _run_cli("quality", str(EXAMPLES / "esc_single_40x40"), "--json")
+        self.assertEqual(p_leg.returncode, 2)
+        d_leg = json.loads(p_leg.stdout)
+        self.assertFalse(d_leg["pass"])
+        self.assertEqual(d_leg["verdict"], "REBUILD_FROM_ZERO")
+        self.assertFalse(d_leg["policy"]["allow_local_patch"])
+        rids_leg = {f["rule_id"] for f in d_leg["findings"] if f["structural_fail"]}
+        self.assertIn("QUAL-SIGNAL-DETOUR", rids_leg)
+        self.assertIn("QUAL-PLANE-SHATTER", rids_leg)
+        self.assertIn("QUAL-ROUTING-CHAOS", rids_leg)
+
+        # 4. Synthetic structurally broken board (off-axis USB ESD detour + shattered inner plane + SPI via spam)
+        syn = {
+            "meta": {"widthMm": 40.0, "heightMm": 40.0},
+            "components": [
+                {"ref": "U1", "layer": 1, "x": 20.0, "y": 20.0},
+                {"ref": "J_USB", "layer": 1, "x": 16.0, "y": 20.0},
+                {"ref": "U_IMU", "layer": 1, "x": 35.0, "y": 20.0},
+            ],
+            "pads": [
+                {"ref": "J_USB", "num": "1", "net": "USB_DP", "x": 16.0, "y": 20.0, "layer": 1},
+                {"ref": "U1", "num": "1", "net": "USB_DP", "x": 19.5, "y": 20.0, "layer": 1},
+                {"ref": "J_USB", "num": "2", "net": "USB_DM", "x": 16.0, "y": 19.5, "layer": 1},
+                {"ref": "U1", "num": "2", "net": "USB_DM", "x": 19.5, "y": 19.5, "layer": 1},
+                {"ref": "U1", "num": "3", "net": "SPI2_SCK", "x": 20.0, "y": 22.0, "layer": 1},
+                {"ref": "U_IMU", "num": "1", "net": "SPI2_SCK", "x": 35.0, "y": 22.0, "layer": 1},
+                {"ref": "U1", "num": "4", "net": "SPI2_MISO", "x": 20.0, "y": 23.0, "layer": 1},
+                {"ref": "U_IMU", "num": "2", "net": "SPI2_MISO", "x": 35.0, "y": 23.0, "layer": 1},
+            ],
+            "lines": [
+                {"net": "USB_DP", "layer": 1, "x1": 16.0, "y1": 20.0, "x2": 16.0, "y2": 29.0, "w": 0.2},
+                {"net": "USB_DP", "layer": 1, "x1": 16.0, "y1": 29.0, "x2": 19.5, "y2": 20.0, "w": 0.2},
+                {"net": "USB_DM", "layer": 1, "x1": 16.0, "y1": 19.5, "x2": 16.0, "y2": 29.0, "w": 0.2},
+                {"net": "USB_DM", "layer": 1, "x1": 16.0, "y1": 29.0, "x2": 19.5, "y2": 19.5, "w": 0.2},
+                {"net": "SPI2_SCK", "layer": 1, "x1": 20.0, "y1": 22.0, "x2": 20.0, "y2": 52.0, "w": 0.2},
+                {"net": "SPI2_SCK", "layer": 1, "x1": 20.0, "y1": 52.0, "x2": 35.0, "y2": 22.0, "w": 0.2},
+                *[
+                    {"net": f"SIG_{i}", "layer": 16, "x1": 5.0, "y1": 5.0 + i * 0.4, "x2": 15.0, "y2": 5.0 + i * 0.4, "w": 0.15}
+                    for i in range(30)
+                ],
+            ],
+            "vias": [
+                *[{"net": "SPI2_SCK", "x": 22.0 + i, "y": 22.0} for i in range(6)],
+                *[{"net": "SPI2_MISO", "x": 22.0 + i, "y": 23.0} for i in range(5)],
+            ],
+            "pours": [{"layer": 16, "net": "GND", "poured": True, "groups": [[] for _ in range(12)]}],
+        }
+        q_syn = evaluate_board_quality(syn)
+        self.assertFalse(q_syn["pass"])
+        self.assertEqual(q_syn["verdict"], "REBUILD_FROM_ZERO")
+        self.assertFalse(q_syn["policy"]["allow_local_patch"])
+        rids_syn = {f["rule_id"] for f in q_syn["findings"] if f["structural_fail"]}
+        self.assertTrue({"QUAL-SIGNAL-DETOUR", "QUAL-VIA-SPAM", "QUAL-PLANE-SHATTER", "QUAL-DIFFPAIR-DETOUR"}.issubset(rids_syn))
+
+    def test_live_commander_quality_gate_intent_parsing(self) -> None:
+        from jlc_xray_guard.live_commander import parse_intent
+
+        it_q = parse_intent("体检布局布线质量看看要不要重头来")
+        self.assertIn("QUALITY_GATE", it_q.actions)
+
 
 if __name__ == "__main__":
     unittest.main()
