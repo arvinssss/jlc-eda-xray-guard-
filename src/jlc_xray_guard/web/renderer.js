@@ -37,9 +37,9 @@
       this.mirrorX = false; // F key: flip bottom view
       this.animCam = null;
 
-      // Display toggles
+      // Display toggles (hide copper pours by default for unobstructed trace/pad inspection; press G to toggle)
       this.dimLevel = 0.08;      // 0..1 opacity for non-highlighted items when isolation active
-      this.showPours = true;
+      this.showPours = false;
       this.showMasks = true;
       this.showSilk = true;
       this.showLabels = true;

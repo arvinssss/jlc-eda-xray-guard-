@@ -1,6 +1,6 @@
 ---
 name: jlc-eda-xray-guard
-description: Model-agnostic, zero-dependency Python CLI & optional C++20 SIMD SDK for EasyEDA Pro (.eprj3 / .epcb2 / .esch2 / .epro2) 10-gate PCB verification, 6-hop isomorphism, SCH-vs-PCB netlist reconciliation, isolated native DRC, interactive reports, and 3D stackup views.
+description: Model-agnostic, zero-dependency Python CLI & optional C++20 SIMD SDK for EasyEDA Pro (.eprj3 / .epcb2 / .esch2 / .epro2) 15-gate PCB verification, physical copper connectivity, 6-hop isomorphism, SCH-vs-PCB netlist reconciliation, live v4.1 EasyEDA Pro automation, isolated native DRC, interactive reports, and 3D stackup views.
 ---
 
 # JLC EDA X-Ray Guard — Universal Agent Skill
@@ -23,38 +23,47 @@ Never declare a PCB layout or revision clean without verifiable command output.
    jlc-xray-guard doctor
    ```
 
-1. **10-Gate Offline Audit + 6-Hop Isomorphism (`~15–320 ms`, Read-Only)**
+1. **15-Gate Offline Audit + Physical Connectivity + 6-Hop Isomorphism (`< 500 ms`, Read-Only)**
    ```bash
    jlc-xray-guard audit <project_path> --json
    ```
-   - Checks 10 hard rules: `GEOM-ORTHO-90`, `GEOM-ACUTE-TRAP`, `GEOM-NON-OCTILINEAR`, `GEOM-NARROW-TRACE`, `TOPO-SAME-NET-OVERLAP`, `TOPO-DANGLING-STUB`, `GEOM-VIA-ANNULAR-WALL`, `GEOM-EDGE-CLEARANCE`, `GEOM-VIA-IN-PAD`, and `ISO-6HOP`.
-   - Override board-house DFM rules on demand (`--via-annular`, `--via-wall`, `--edge-clearance`, `--min-trace-warn`, `--min-trace-error`, `--same-net-overlap`, `--snap-eps`).
-   - Only pass `--allow-diff` (e.g., `U_M*.9`) after the user confirms an intentional single-channel shared peripheral.
+   - Checks 15 hard rules: `GEOM-ORTHO-90`, `GEOM-ACUTE-TRAP`, `GEOM-NON-OCTILINEAR`, `GEOM-NARROW-TRACE`, `TOPO-SAME-NET-OVERLAP`, `TOPO-DANGLING-STUB`, `GEOM-VIA-ANNULAR-WALL`, `GEOM-EDGE-CLEARANCE`, `GEOM-VIA-IN-PAD`, `TOPO-UNCONNECTED-NET` (including thermal-relief spokes & pours), `TOPO-UNPOURED-OUTLINE`, `GEOM-CLEARANCE-SHORT`, `GEOM-CLEARANCE` (signal & power/HV rail floors), `GEOM-DRILL-COLLISION`, and `ISO-6HOP`.
+   - Override board-house DFM rules on demand (`--via-annular`, `--via-wall`, `--edge-clearance`, `--min-trace-warn`, `--min-trace-error`, `--same-net-overlap`, `--min-clearance`, `--power-clearance`, `--snap-eps`).
+   - Only pass `--allow-diff` (e.g., `U_M*.9`) after explicit confirmation of an intentional single-channel shared peripheral.
 
 2. **Offline Schematic ↔ PCB Pin-by-Pin Netlist Reconciliation (`~20–500 ms`)**
    ```bash
    jlc-xray-guard schdiff <project_dir> --json
    ```
-   - Parses `.esch2` directly and checks every `(ref, pin)` net against PCB pads without opening the GUI.
+   - Parses `.esch2` directly and checks every `(ref, pin)` net against PCB pads (including `SCH-PCB-DUPLICATE-PIN-CONFLICT`) without opening the GUI.
 
-3. **Offline L1/L2 Forward Placement Courtyard Gate (`~50 ms`, Returns Orthogonal `push` Vectors)**
+3. **Offline L1/L2 Forward Placement Courtyard Gate (`< 500 ms`, Returns Orthogonal `push` Vectors)**
    ```bash
    jlc-xray-guard layout-check <project_path> --json
    ```
    - Checks `layer48` body collisions + `layer3` pure silk-box clearance (`>= 0.10 mm`) + pad-under-body; use returned `push` vectors to resolve placement overlaps deterministically before routing.
 
-4. **Optional Multi-Physics Numerical Simulation Lab (`Thermal / Laplace IR-Drop / EMI FDTD / SPICE`)**
+4. **Live EasyEDA Pro v4.1 Automation & Pre-Tapeout Master Gate (`live_commander`)**
+   ```bash
+   jlc-xray-guard do "画布标红所有错件" --project <project_dir> --json
+   jlc-xray-guard do "分屏对照原理图和PCB，定位到 U1" --project <project_dir> --json
+   jlc-xray-guard do "X光单层聚焦顶层" --project <project_dir> --json
+   jlc-xray-guard do "一键整理丝印" --project <project_dir> --json
+   jlc-xray-guard do "跑一遍投板前总闸门检查" --project <project_dir> --json
+   ```
+
+5. **Optional Multi-Physics Numerical Simulation Lab (`Thermal / Laplace IR-Drop / EMI FDTD / SPICE`)**
    ```bash
    jlc-xray-guard sim <project_path> -o out/sim_lab.html --json
    ```
 
-5. **Optional Sub-5 ms C++20 Continuous Clearance & Pour Audit**
+6. **Optional Sub-5 ms C++20 Continuous Clearance & Pour Audit**
    ```bash
    jlc-xray-guard native-audit <project_path> --json
    ```
-   - Returns exit `4` if not yet compiled; compile cross-platform (Windows/Linux/macOS) with `python native/build.py` (never required for pure-Python steps).
+   - Returns exit `4` if not yet compiled; compile cross-platform (Windows/Linux/macOS) with `python native/build.py`.
 
-6. **Controlled EasyEDA Pro Execution, LCSC Lookup & Manufacturing Pack (`eda_exec`)**
+7. **Controlled EasyEDA Pro Execution, LCSC Lookup & Manufacturing Pack (`eda_exec`)**
    ```bash
    jlc-xray-guard lint <script.js> --json                    # ~5 ms offline eda.* API check (anti-hallucination)
    jlc-xray-guard invoke <script.js> --project <eprj3> --json # auto-lints first, isolated temp clone by default
@@ -64,9 +73,10 @@ Never declare a PCB layout or revision clean without verifiable command output.
    ```
    - Strictly interpret `0 = PASS`, `2 = FAIL`, `4 = UNKNOWN`.
 
-7. **Human Visual Handoff (Zero-CDN Single-File HTML Exports)**
+8. **Human Visual Handoff (Zero-CDN Single-File HTML Exports & Live Bidirectional Studio)**
    ```bash
-   jlc-xray-guard report <project_path> -o out/report.html   # 10-gate + live threshold sliders + SCH diff
+   jlc-xray-guard studio --root <projects_dir>               # Bidirectional live sync with EasyEDA Pro
+   jlc-xray-guard report <project_path> -o out/report.html   # Audit gates + live threshold sliders + SCH diff
    jlc-xray-guard view3d <project_path> -o out/board3d.html  # Universal 3D exploded stackup + net pulse
    jlc-xray-guard bundle <project_path> -o out/review.html   # 2D X-Ray studio + 2x2 diff + virtual DMM
    ```

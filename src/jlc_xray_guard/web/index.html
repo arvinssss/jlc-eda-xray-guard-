@@ -31,7 +31,7 @@
     </label>
 
     <div class="topbar-group">
-      <button class="btn btn-sm active" id="btnPours" title="开关铜皮铺铜 (G)">铺铜</button>
+      <button class="btn btn-sm" id="btnPours" title="开关铜皮铺铜 (G · 默认隐藏以清晰看走线，联动模式同步嘉立创)">铺铜</button>
       <button class="btn btn-sm active" id="btnMasks" title="开关底层开窗灌锡">开窗</button>
       <button class="btn btn-sm active" id="btnLabels" title="开关封装/数值/引脚智能标签">标签</button>
       <button class="btn btn-sm" id="btnPolarity" title="全板极性与1脚普查高光">极性</button>
@@ -47,8 +47,17 @@
       <button class="btn btn-sm" id="btnFit" title="复位全板视野 (0)">复位</button>
       <button class="btn btn-sm" id="btnClear" title="清除高亮返回全板 (Esc)">清选</button>
       <button class="btn btn-sm" id="btnTheme" title="切换护眼暗色 / 暖纸日间 / 高对比">主题:暗岩</button>
+      <button class="btn btn-sm active" id="btnAutoSync" style="display:none;" title="开启后自动监测嘉立创保存并无感热刷新，同时支持双向联动定位">🔗 双向联动</button>
+      <button class="btn btn-sm" id="btnPullLceda" style="display:none;" title="拉取嘉立创 EDA 中当前选中的器件/网络到审板台高亮">📥 拉取选中</button>
+      <button class="btn btn-sm" id="btnPushLceda" style="display:none;" title="在嘉立创 EDA 窗口高亮放大当前器件（默认隐藏铺铜）">🎯 推到嘉立创</button>
+      <button class="btn btn-sm" id="btnLcedaMark" style="display:none;" title="把离线断路/净距/同构错点直接用红圈标在嘉立创画布上（再次点击清除）">🔴 标红错件</button>
+      <button class="btn btn-sm" id="btnLcedaSplit" style="display:none;" title="一键让嘉立创左右分屏：左屏原理图、右屏 PCB 交叉高亮（再次点击合并）">⚡ 分屏对照</button>
+      <button class="btn btn-sm" id="btnLcedaXray" style="display:none;" title="6层板单层 X 光聚焦：其余层 75% 置灰半透明（再次点击恢复全亮）">🔦 X光单层</button>
+      <button class="btn btn-sm" id="btnLcedaSilk" style="display:none;" title="一键智能整理全板位号丝印（避焊盘/统一正读朝向，支持 Ctrl+Z 整组撤回）">✨ 整理丝印</button>
+      <button class="btn btn-sm" id="btnLcedaGate" style="display:none;" title="投板前10秒总闸门：重铺铜 → 官方DRC → 离线断路/高压净距/对账 → 放行判定">🚀 投板总闸</button>
+      <button class="btn btn-sm" id="btnLceda3D" style="display:none;" title="一键让嘉立创 EDA 切换到当前工程 3D 视图">🧊 嘉立创3D</button>
       <button class="btn btn-sm" id="btnLanLib" style="display:none;" title="从局域网工程库切换任意嘉立创板子">📚 工程库</button>
-      <button class="btn btn-sm" id="btnLanSync" style="display:none;" title="重新读取最新保存的 PCB 文件 (Ctrl+S 后点击)">🔄 同步</button>
+      <button class="btn btn-sm" id="btnLanSync" style="display:none;" title="重新读取最新保存的 PCB 文件 (Ctrl+S 后自动同步，也可点此强制刷新)">🔄 同步</button>
       <button class="btn btn-sm" id="btnLanQr" style="display:none;" title="显示局域网地址与手机/iPad扫码二维码">📱 局域网</button>
       <button class="btn btn-sm" id="btnOpenFile" title="打开本地任意 .epcb2 或 .epro2 工程">📂 换板</button>
       <input type="file" id="fileInput" accept=".epcb2,.epro2,.epcb,.epru" style="display:none" />
@@ -88,6 +97,9 @@
 
         <!-- Hover Tooltip -->
         <div class="hover-tip" id="hoverTip"></div>
+
+        <!-- Bidirectional Live Sync Toast -->
+        <div class="sync-toast" id="syncToast" style="display:none;"></div>
 
         <!-- Floating Draggable Virtual Digital Multimeter -->
         <section class="dmm-panel" id="dmmPanel">

@@ -38,6 +38,9 @@ VIA_ANNULAR_MIN_MM = 0.075    # JLC 6L minimum annular ring
 VIA_HOLE_WALL_MIN_MM = 0.300  # minimum hole-wall to hole-wall gap
 BOARD_EDGE_MIN_MM = 0.300     # copper to board outline
 SAME_NET_OVERLAP_MIN_MM = 0.020
+MIN_CLEARANCE_MM = 0.125      # JLC 6L 1oz hard different-net copper clearance floor
+POWER_CLEARANCE_MM = 0.195    # high-voltage / power-rail clearance floor (~7.7 mil)
+SHORT_CIRCUIT_MM = 0.015      # copper-to-copper electrical short threshold
 MIN_SEG_LEN_MM = 0.050
 
 DEFAULT_RULE_THRESHOLDS: dict[str, float] = {
@@ -48,6 +51,8 @@ DEFAULT_RULE_THRESHOLDS: dict[str, float] = {
     "via_wall_min": VIA_HOLE_WALL_MIN_MM,
     "board_edge_min": BOARD_EDGE_MIN_MM,
     "same_net_overlap_min": SAME_NET_OVERLAP_MIN_MM,
+    "min_clearance": MIN_CLEARANCE_MM,
+    "power_clearance": POWER_CLEARANCE_MM,
 }
 
 
@@ -760,11 +765,569 @@ def _rule_via_in_pad(board: dict[str, Any], th: dict[str, float]) -> list[dict[s
     return out
 
 
+_POWER_HV_TOKENS = (
+    "VBAT", "VBUS", "VIN", "+12V", "12V_", "+24V", "24V_", "HV_", "_HV", "PH_", "_PH", "PHASE",
+)
+
+
+def _is_power_hv_net(net: str) -> bool:
+    u = str(net or "").upper()
+    return any(tok in u for tok in _POWER_HV_TOKENS)
+
+
+class _FastRing:
+    """BBox + horizontal Y-strip indexed polygon ring for O(1) point-in-polygon queries."""
+
+    __slots__ = ("pts", "x0", "y0", "x1", "y1", "strip", "buckets", "y_base")
+
+    def __init__(self, pts: list[list[float]], strip: float = 2.0) -> None:
+        self.pts = pts
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        self.x0, self.x1 = min(xs), max(xs)
+        self.y0, self.y1 = min(ys), max(ys)
+        self.strip = strip
+        self.y_base = int(math.floor(self.y0 / strip))
+        self.buckets: list[list[tuple[float, float, float, float]]] | None = None
+        if len(pts) > 28:
+            n_b = int(math.floor(self.y1 / strip)) - self.y_base + 1
+            buckets: list[list[tuple[float, float, float, float]]] = [[] for _ in range(max(1, n_b))]
+            n = len(pts)
+            for i in range(n):
+                x1, y1 = pts[i][0], pts[i][1]
+                x2, y2 = pts[(i + 1) % n][0], pts[(i + 1) % n][1]
+                if y1 == y2:
+                    continue
+                b0 = max(0, int(math.floor(min(y1, y2) / strip)) - self.y_base)
+                b1 = min(len(buckets) - 1, int(math.floor(max(y1, y2) / strip)) - self.y_base)
+                edge = (x1, y1, x2, y2)
+                for b in range(b0, b1 + 1):
+                    buckets[b].append(edge)
+            self.buckets = buckets
+
+    def contains(self, x: float, y: float) -> bool:
+        if x < self.x0 or x > self.x1 or y < self.y0 or y > self.y1:
+            return False
+        if self.buckets is None:
+            return _pt_in_poly(x, y, self.pts)
+        bi = int(math.floor(y / self.strip)) - self.y_base
+        if bi < 0 or bi >= len(self.buckets):
+            return False
+        inside = False
+        for x1, y1, x2, y2 in self.buckets[bi]:
+            if ((y1 > y) != (y2 > y)) and (x < (x2 - x1) * (y - y1) / (y2 - y1) + x1):
+                inside = not inside
+        return inside
+
+
+class _FastCopperRegion:
+    """Even-odd compound copper region (outer ring + anti-pad holes) with fast bbox rejection."""
+
+    __slots__ = ("layer", "x0", "y0", "x1", "y1", "rings")
+
+    def __init__(self, layer: int, raw_rings: list[list[list[float]]]) -> None:
+        self.layer = layer
+        self.rings = [_FastRing(r) for r in raw_rings if len(r) >= 3]
+        self.x0 = min(r.x0 for r in self.rings)
+        self.y0 = min(r.y0 for r in self.rings)
+        self.x1 = max(r.x1 for r in self.rings)
+        self.y1 = max(r.y1 for r in self.rings)
+
+    def contains(self, x: float, y: float, tol: float = 0.06) -> bool:
+        if x < self.x0 - tol or x > self.x1 + tol or y < self.y0 - tol or y > self.y1 + tol:
+            return False
+        inside = False
+        for r in self.rings:
+            if r.contains(x, y):
+                inside = not inside
+        if inside:
+            return True
+        if tol > 0.0:
+            for dx, dy in ((tol, 0.0), (-tol, 0.0), (0.0, tol), (0.0, -tol)):
+                qx, qy = x + dx, y + dy
+                if qx < self.x0 or qx > self.x1 or qy < self.y0 or qy > self.y1:
+                    continue
+                ins2 = False
+                for r in self.rings:
+                    if r.contains(qx, qy):
+                        ins2 = not ins2
+                if ins2:
+                    return True
+        return False
+
+
+def _rule_unconnected_nets(board: dict[str, Any], th: dict[str, float]) -> list[dict[str, Any]]:
+    """Detect physically disconnected copper islands (unrouted ratlines / severed traces) & unpoured outlines."""
+    out: list[dict[str, Any]] = []
+    raw_lines = board.get("lines") or []
+    raw_vias = board.get("vias") or []
+    raw_fills = [fl for fl in (board.get("fills") or []) if not fl.get("isMask")]
+    raw_pours = board.get("pours") or []
+
+    # 1. Warn explicitly when a pour outline exists without poured copper fill (forgot Shift+B!)
+    poured_pours: list[dict[str, Any]] = []
+    for pr in raw_pours:
+        if pr.get("poured") is False:
+            ly = int(pr.get("layer") or 1)
+            net = str(pr.get("net") or "")
+            out.append(_diag(
+                "TOPO-UNPOURED-OUTLINE", "WARN", ly, net or None, (0.0, 0.0),
+                f"Copper pour outline '{pr.get('name', 'POUR')}' on {LAYER_NAMES.get(ly, f'L{ly}')} "
+                f"(net {net or '?'}) has no filled copper (poured=False).",
+                "Rebuild all copper pours (Shift+B / pcb_PrimitivePour.rebuildAllCopperRegions) before saving or exporting Gerbers.",
+            ))
+        else:
+            poured_pours.append(pr)
+
+    # Skip ratline check on unrouted placement-only boards (zero traces, vias, fills, and poured copper)
+    if not raw_lines and not raw_vias and not raw_fills and not poured_pours:
+        return out
+
+    pads_by_net: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    lines_by_net: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    vias_by_net: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    raw_regs_by_net: dict[str, list[tuple[int, list[list[list[float]]]]]] = defaultdict(list)
+
+    for p in board.get("pads") or []:
+        net = str(p.get("net") or "").strip()
+        if net:
+            pads_by_net[net].append(p)
+    for l in raw_lines:
+        net = str(l.get("net") or "").strip()
+        if net:
+            lines_by_net[net].append(l)
+    for v in raw_vias:
+        net = str(v.get("net") or "").strip()
+        if net:
+            vias_by_net[net].append(v)
+    for fl in raw_fills:
+        net = str(fl.get("net") or "").strip()
+        poly = fl.get("poly") or []
+        if net and len(poly) >= 3:
+            ring = [[float(q[0]), float(q[1])] for q in poly]
+            raw_regs_by_net[net].append((int(fl["layer"]), [ring]))
+    for pr in poured_pours:
+        net = str(pr.get("net") or "").strip()
+        ly = int(pr.get("layer") or 0)
+        if not net or not ly:
+            continue
+        # Thermal-relief spokes are real same-net copper bridge segments!
+        for sp in pr.get("spokes") or []:
+            lines_by_net[net].append({
+                "layer": ly, "net": net,
+                "x1": sp["x1"], "y1": sp["y1"],
+                "x2": sp["x2"], "y2": sp["y2"],
+                "w": sp.get("w", 0.25),
+            })
+        for grp in pr.get("groups") or []:
+            rings: list[list[list[float]]] = []
+            if isinstance(grp, list) and grp:
+                if isinstance(grp[0], list) and grp[0] and isinstance(grp[0][0], (int, float)):
+                    rings = [[[float(q[0]), float(q[1])] for q in grp]]
+                else:
+                    for r in grp:
+                        if isinstance(r, list) and len(r) >= 3:
+                            rings.append([[float(q[0]), float(q[1])] for q in r])
+            if rings:
+                raw_regs_by_net[net].append((ly, rings))
+
+    cell = 2.5
+    for net, pads in pads_by_net.items():
+        if len(pads) < 2:
+            continue
+        lines = lines_by_net.get(net, [])
+        vias = vias_by_net.get(net, [])
+        raw_regs = raw_regs_by_net.get(net, [])
+        nP, nL, nV, nR = len(pads), len(lines), len(vias), len(raw_regs)
+        parent = list(range(nP + nL + nV + nR))
+
+        def find(i: int) -> int:
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        def union(i: int, j: int) -> None:
+            ri, rj = find(i), find(j)
+            if ri != rj:
+                parent[ri] = rj
+
+        # Spatial hash for same-net lines/spokes per layer
+        line_grid: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+        line_meta: list[tuple[int, float, float, float, float, float, float, float, float, float]] = []
+        active_layers: set[int] = set()
+        for idx, l in enumerate(lines):
+            ly = int(l["layer"])
+            active_layers.add(ly)
+            x1, y1, x2, y2 = float(l["x1"]), float(l["y1"]), float(l["x2"]), float(l["y2"])
+            w = float(l.get("w", 0.2))
+            hw = w * 0.5 + 0.03
+            bx0, bx1 = min(x1, x2) - hw, max(x1, x2) + hw
+            by0, by1 = min(y1, y2) - hw, max(y1, y2) + hw
+            line_meta.append((ly, x1, y1, x2, y2, w, bx0, by0, bx1, by1))
+            for cx, cy in _cells_for_bbox(bx0, by0, bx1, by1, cell):
+                line_grid[(ly, cx, cy)].append(idx)
+
+        # 1. Line <-> Line (same layer)
+        for i, (ly, x1, y1, x2, y2, w, bx0, by0, bx1, by1) in enumerate(line_meta):
+            a1, a2 = (x1, y1), (x2, y2)
+            seen_l: set[int] = set()
+            for cx, cy in _cells_for_bbox(bx0, by0, bx1, by1, cell):
+                for j in line_grid.get((ly, cx, cy), ()):
+                    if j <= i or j in seen_l:
+                        continue
+                    seen_l.add(j)
+                    if find(nP + i) == find(nP + j):
+                        continue
+                    _, jx1, jy1, jx2, jy2, jw, jbx0, jby0, jbx1, jby1 = line_meta[j]
+                    if bx1 < jbx0 or jbx1 < bx0 or by1 < jby0 or jby1 < by0:
+                        continue
+                    if _dist_seg_seg(a1, a2, (jx1, jy1), (jx2, jy2)) <= (w + jw) * 0.5 + 0.03:
+                        union(nP + i, nP + j)
+
+        # 2. Via <-> Line (through-hole spans all copper layers)
+        via_grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+        for vi, v in enumerate(vias):
+            vx, vy = float(v["x"]), float(v["y"])
+            vr = float(v.get("d", 0.5)) * 0.5 + 0.04
+            for cx, cy in _cells_for_bbox(vx - vr, vy - vr, vx + vr, vy + vr, cell):
+                via_grid[(cx, cy)].append(vi)
+                for ly in active_layers:
+                    for li in line_grid.get((ly, cx, cy), ()):
+                        if find(nP + nL + vi) == find(nP + li):
+                            continue
+                        _, x1, y1, x2, y2, w, _, _, _, _ = line_meta[li]
+                        if _dist_pt_seg(vx, vy, x1, y1, x2, y2) <= vr + w * 0.5:
+                            union(nP + nL + vi, nP + li)
+
+        # 3. Pad <-> Line, Pad <-> Via, Pad <-> Pad
+        pad_grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+        for pi, p in enumerate(pads):
+            px, py = float(p["x"]), float(p["y"])
+            pr = max(float(p.get("w", 0.4)), float(p.get("h", 0.4))) * 0.5 + 0.06
+            for cx, cy in _cells_for_bbox(px - pr, py - pr, px + pr, py + pr, cell):
+                pad_grid[(cx, cy)].append(pi)
+
+        for pi, p in enumerate(pads):
+            pl = int(p.get("layer", 1))
+            px, py = float(p["x"]), float(p["y"])
+            pr = max(float(p.get("w", 0.4)), float(p.get("h", 0.4))) * 0.5 + 0.06
+            search_layers = active_layers if pl == 12 else ({pl} if pl in active_layers else set())
+            seen_cand: set[int] = set()
+            for cx, cy in _cells_for_bbox(px - pr, py - pr, px + pr, py + pr, cell):
+                for ly in search_layers:
+                    for li in line_grid.get((ly, cx, cy), ()):
+                        if li in seen_cand or find(pi) == find(nP + li):
+                            continue
+                        seen_cand.add(li)
+                        _, x1, y1, x2, y2, w, _, _, _, _ = line_meta[li]
+                        if _pad_seg_dist(p, (x1, y1), (x2, y2)) <= w * 0.5 + 0.04:
+                            union(pi, nP + li)
+                for vi in via_grid.get((cx, cy), ()):
+                    if find(pi) == find(nP + nL + vi):
+                        continue
+                    v = vias[vi]
+                    vx, vy = float(v["x"]), float(v["y"])
+                    vr = float(v.get("d", 0.5)) * 0.5 + 0.04
+                    if _pad_seg_dist(p, (vx, vy), (vx, vy)) <= vr:
+                        union(pi, nP + nL + vi)
+                for pj in pad_grid.get((cx, cy), ()):
+                    if pj <= pi or find(pi) == find(pj):
+                        continue
+                    p2 = pads[pj]
+                    pl2 = int(p2.get("layer", 1))
+                    if pl != 12 and pl2 != 12 and pl != pl2:
+                        continue
+                    pr2 = max(float(p2.get("w", 0.4)), float(p2.get("h", 0.4))) * 0.5 + 0.04
+                    if _pad_seg_dist(p, (float(p2["x"]), float(p2["y"])), (float(p2["x"]), float(p2["y"]))) <= pr2:
+                        union(pi, pj)
+
+        # Fast early exit: only compile pour/fill polygon indices when lines+spokes+vias haven't unified all pads!
+        if len({find(pi) for pi in range(nP)}) > 1 and raw_regs:
+            # Sort raw regions largest bbox first so giant planes (L15/L18) compile & unify pads immediately!
+            def _raw_area(item: tuple[int, list[list[list[float]]]]) -> float:
+                r0 = item[1][0]
+                xs = [q[0] for q in r0]; ys = [q[1] for q in r0]
+                return (max(xs) - min(xs)) * (max(ys) - min(ys))
+
+            sorted_raw = sorted(raw_regs, key=_raw_area, reverse=True)
+            # Lazily compile regions one by one (giant planes first) and exit the moment all pads unify!
+            for ri, (rly, rrings) in enumerate(sorted_raw):
+                rg = _FastCopperRegion(rly, rrings)
+                rnode = nP + nL + nV + ri
+                # Union vias touching this region
+                for vi, v in enumerate(vias):
+                    if find(nP + nL + vi) == find(rnode):
+                        continue
+                    vx, vy = float(v["x"]), float(v["y"])
+                    vr = float(v.get("d", 0.5)) * 0.5 + 0.05
+                    if rg.contains(vx, vy, tol=vr):
+                        union(nP + nL + vi, rnode)
+                # Union same-layer lines/spokes touching this region
+                for li, (ly, x1, y1, x2, y2, w, bx0, by0, bx1, by1) in enumerate(line_meta):
+                    if ly != rly or find(nP + li) == find(rnode):
+                        continue
+                    if bx1 < rg.x0 or bx0 > rg.x1 or by1 < rg.y0 or by0 > rg.y1:
+                        continue
+                    tol_l = w * 0.5 + 0.05
+                    if (
+                        rg.contains(x1, y1, tol=tol_l)
+                        or rg.contains(x2, y2, tol=tol_l)
+                        or rg.contains((x1 + x2) * 0.5, (y1 + y2) * 0.5, tol=tol_l)
+                    ):
+                        union(nP + li, rnode)
+                # Union pads on this layer (or multi-layer) touching this region
+                for pi, p in enumerate(pads):
+                    pl = int(p.get("layer", 1))
+                    if (pl != 12 and pl != rly) or find(pi) == find(rnode):
+                        continue
+                    px, py = float(p["x"]), float(p["y"])
+                    hw = float(p.get("w", 0.4)) * 0.5
+                    hh = float(p.get("h", 0.4)) * 0.5
+                    if px + hw + 0.06 < rg.x0 or px - hw - 0.06 > rg.x1 or py + hh + 0.06 < rg.y0 or py - hh - 0.06 > rg.y1:
+                        continue
+                    if (
+                        rg.contains(px, py, tol=max(hw, hh) * 0.35 + 0.06)
+                        or rg.contains(px + hw, py, tol=0.06)
+                        or rg.contains(px - hw, py, tol=0.06)
+                        or rg.contains(px, py + hh, tol=0.06)
+                        or rg.contains(px, py - hh, tol=0.06)
+                    ):
+                        union(pi, rnode)
+                # Early exit as soon as all pads belong to 1 connected component!
+                r0_pad = find(0)
+                if all(find(pi) == r0_pad for pi in range(1, nP)):
+                    break
+
+        islands_map: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for pi, p in enumerate(pads):
+            islands_map[find(pi)].append(p)
+        if len(islands_map) < 2:
+            continue
+
+        islands = sorted(islands_map.values(), key=len, reverse=True)
+        main_isl = islands[0]
+        for isl in islands[1:]:
+            best_d = float("inf")
+            best_a, best_b = isl[0], main_isl[0]
+            for pa in isl:
+                ax, ay = float(pa["x"]), float(pa["y"])
+                for pb in main_isl:
+                    d = math.hypot(ax - float(pb["x"]), ay - float(pb["y"]))
+                    if d < best_d:
+                        best_d = d
+                        best_a, best_b = pa, pb
+            orphan_refs = [f"{p.get('ref', '?')}.{p.get('num', '?')}" for p in isl[:6]]
+            more = f" (+{len(isl) - 6} more)" if len(isl) > 6 else ""
+            d_obj = _diag(
+                "TOPO-UNCONNECTED-NET", "ERROR", int(best_a.get("layer", 1)), net,
+                (float(best_a["x"]), float(best_a["y"])),
+                f"Net '{net}' is physically disconnected ({len(islands)} isolated copper islands): "
+                f"orphan pad(s) {', '.join(orphan_refs)}{more} have no copper bridge to main net "
+                f"(nearest connected pad {best_b.get('ref', '?')}.{best_b.get('num', '?')} is {best_d:.2f} mm away).",
+                f"Route or restore the missing copper track/via/pour linking {', '.join(orphan_refs[:2])} "
+                f"to {best_b.get('ref', '?')}.{best_b.get('num', '?')} on net '{net}'.",
+            )
+            d_obj["refs"] = orphan_refs
+            out.append(d_obj)
+    return out
+
+
+def _rule_different_net_clearance(board: dict[str, Any], th: dict[str, float]) -> list[dict[str, Any]]:
+    """Detect different-net electrical shorts (<0.015mm) & copper clearance violations (Track/Pad/Via)."""
+    out: list[dict[str, Any]] = []
+    min_clr = float(th.get("min_clearance", MIN_CLEARANCE_MM))
+    pwr_clr = max(min_clr, float(th.get("power_clearance", POWER_CLEARANCE_MM)))
+    max_clr = pwr_clr
+    cell = 2.0
+
+    lines = [l for l in (board.get("lines") or []) if str(l.get("net") or "").strip()]
+    vias = [v for v in (board.get("vias") or []) if str(v.get("net") or "").strip()]
+    pads = [p for p in (board.get("pads") or []) if str(p.get("net") or "").strip()]
+    if not lines and not vias:
+        return out
+
+    line_grid: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+    line_meta: list[tuple[int, str, bool, float, float, float, float, float, float, float, float, float]] = []
+    copper_layers: set[int] = set()
+    for i, l in enumerate(lines):
+        ly = int(l["layer"])
+        copper_layers.add(ly)
+        net = str(l["net"])
+        is_pwr = _is_power_hv_net(net)
+        x1, y1, x2, y2 = float(l["x1"]), float(l["y1"]), float(l["x2"]), float(l["y2"])
+        hw = float(l.get("w", 0.2)) * 0.5
+        bx0, bx1 = min(x1, x2) - hw - max_clr, max(x1, x2) + hw + max_clr
+        by0, by1 = min(y1, y2) - hw - max_clr, max(y1, y2) + hw + max_clr
+        line_meta.append((ly, net, is_pwr, x1, y1, x2, y2, hw, bx0, by0, bx1, by1))
+        for cx, cy in _cells_for_bbox(bx0, by0, bx1, by1, cell):
+            line_grid[(ly, cx, cy)].append(i)
+
+    emitted: set[tuple[int, str, str, int, int]] = set()
+
+    def _emit_clr(ly: int, n1: str, n2: str, desc1: str, desc2: str,
+                  xy: tuple[float, float], gap: float, limit: float, refs: list[str] | None = None) -> None:
+        a, b = (n1, n2) if n1 <= n2 else (n2, n1)
+        dk = (ly, a, b, round(xy[0] * 2), round(xy[1] * 2))
+        if dk in emitted:
+            return
+        emitted.add(dk)
+        is_short = gap < SHORT_CIRCUIT_MM
+        rule_id = "GEOM-CLEARANCE-SHORT" if is_short else "GEOM-CLEARANCE"
+        reason = (
+            f"DIRECT SHORT CIRCUIT ({gap:.3f} mm) between {desc1} and {desc2} on {LAYER_NAMES.get(ly, f'L{ly}')}."
+            if is_short else
+            f"Different-net copper clearance {gap:.3f} mm ({gap / 0.0254:.1f} mil) between {desc1} and {desc2} "
+            f"on {LAYER_NAMES.get(ly, f'L{ly}')} is below limit ({limit:.3f} mm / {limit / 0.0254:.1f} mil)."
+        )
+        d_obj = _diag(
+            rule_id, "ERROR", ly, n1, xy, reason,
+            f"Reroute or narrow {desc1} / {desc2} to restore >= {limit:.3f} mm spacing.",
+        )
+        if refs:
+            d_obj["refs"] = refs
+        out.append(d_obj)
+
+    # 1. Track <-> Track (same layer)
+    for i, (ly, anet, apwr, ax1, ay1, ax2, ay2, ahw, bx0, by0, bx1, by1) in enumerate(line_meta):
+        a1, a2 = (ax1, ay1), (ax2, ay2)
+        seen_t: set[int] = set()
+        for cx, cy in _cells_for_bbox(bx0, by0, bx1, by1, cell):
+            for j in line_grid.get((ly, cx, cy), ()):
+                if j <= i or j in seen_t:
+                    continue
+                seen_t.add(j)
+                _, bnet, bpwr, bx1p, by1p, bx2p, by2p, bhw, jbx0, jby0, jbx1, jby1 = line_meta[j]
+                if bnet == anet:
+                    continue
+                if bx1 < jbx0 or jbx1 < bx0 or by1 < jby0 or jby1 < by0:
+                    continue
+                limit = pwr_clr if (apwr or bpwr) else min_clr
+                gap = _dist_seg_seg(a1, a2, (bx1p, by1p), (bx2p, by2p)) - ahw - bhw
+                if gap < limit - 1e-4:
+                    mx, my = (ax1 + ax2 + bx1p + bx2p) * 0.25, (ay1 + ay2 + by1p + by2p) * 0.25
+                    _emit_clr(ly, anet, bnet, f"track '{anet}'", f"track '{bnet}'", (mx, my), gap, limit)
+
+    # 2. Pad <-> Track (same layer or multi-layer)
+    for p in pads:
+        pl = int(p.get("layer", 1))
+        pnet = str(p["net"])
+        ppwr = _is_power_hv_net(pnet)
+        px, py = float(p["x"]), float(p["y"])
+        pr_half = max(float(p.get("w", 0.4)), float(p.get("h", 0.4))) * 0.5
+        pr = pr_half + max_clr
+        px0, px1, py0, py1 = px - pr_half, px + pr_half, py - pr_half, py + pr_half
+        layers_chk = copper_layers if pl == 12 else ({pl} if pl in copper_layers else set())
+        if not layers_chk:
+            continue
+        pref = f"{p.get('ref', '?')}.{p.get('num', '?')}"
+        seen_pt: set[int] = set()
+        for cx, cy in _cells_for_bbox(px - pr, py - pr, px + pr, py + pr, cell):
+            for ly in layers_chk:
+                for j in line_grid.get((ly, cx, cy), ()):
+                    if j in seen_pt:
+                        continue
+                    seen_pt.add(j)
+                    _, bnet, bpwr, bx1p, by1p, bx2p, by2p, bhw, jbx0, jby0, jbx1, jby1 = line_meta[j]
+                    if bnet == pnet or px1 < jbx0 or px0 > jbx1 or py1 < jby0 or py0 > jby1:
+                        continue
+                    limit = pwr_clr if (ppwr or bpwr) else min_clr
+                    gap = _pad_seg_dist(p, (bx1p, by1p), (bx2p, by2p)) - bhw
+                    if gap < limit - 1e-4:
+                        _emit_clr(ly, pnet, bnet, f"pad {pref}('{pnet}')", f"track '{bnet}'", (px, py), gap, limit, refs=[pref])
+
+    # 3. Via <-> Track (hash vias by cell once, then iterate tracks on their single layer -> 6x fewer lookups!)
+    if vias:
+        via_grid: dict[tuple[int, int], list[tuple[str, bool, float, float, float]]] = defaultdict(list)
+        for v in vias:
+            vnet = str(v["net"])
+            vx, vy = float(v["x"]), float(v["y"])
+            vr = float(v.get("d", 0.5)) * 0.5
+            vpwr = _is_power_hv_net(vnet)
+            rec_v = (vnet, vpwr, vx, vy, vr)
+            srch = vr + max_clr
+            for cx, cy in _cells_for_bbox(vx - srch, vy - srch, vx + srch, vy + srch, cell):
+                via_grid[(cx, cy)].append(rec_v)
+        for ly, bnet, bpwr, bx1p, by1p, bx2p, by2p, bhw, jbx0, jby0, jbx1, jby1 in line_meta:
+            cx0, cx1 = int(math.floor(jbx0 / cell)), int(math.floor(jbx1 / cell))
+            cy0, cy1 = int(math.floor(jby0 / cell)), int(math.floor(jby1 / cell))
+            if cx0 == cx1 and cy0 == cy1:
+                for vnet, vpwr, vx, vy, vr in via_grid.get((cx0, cy0), ()):
+                    if vnet == bnet or vx + vr < jbx0 or vx - vr > jbx1 or vy + vr < jby0 or vy - vr > jby1:
+                        continue
+                    limit = pwr_clr if (vpwr or bpwr) else min_clr
+                    gap = _dist_pt_seg(vx, vy, bx1p, by1p, bx2p, by2p) - vr - bhw
+                    if gap < limit - 1e-4:
+                        _emit_clr(ly, vnet, bnet, f"via '{vnet}'", f"track '{bnet}'", (vx, vy), gap, limit)
+            else:
+                seen_v: set[int] = set()
+                for cx in range(cx0, cx1 + 1):
+                    for cy in range(cy0, cy1 + 1):
+                        for rec_v in via_grid.get((cx, cy), ()):
+                            vid = id(rec_v)
+                            if vid in seen_v:
+                                continue
+                            seen_v.add(vid)
+                            vnet, vpwr, vx, vy, vr = rec_v
+                            if vnet == bnet or vx + vr < jbx0 or vx - vr > jbx1 or vy + vr < jby0 or vy - vr > jby1:
+                                continue
+                            limit = pwr_clr if (vpwr or bpwr) else min_clr
+                            gap = _dist_pt_seg(vx, vy, bx1p, by1p, bx2p, by2p) - vr - bhw
+                            if gap < limit - 1e-4:
+                                _emit_clr(ly, vnet, bnet, f"via '{vnet}'", f"track '{bnet}'", (vx, vy), gap, limit)
+    return out
+
+
+def _rule_drill_collision(board: dict[str, Any], th: dict[str, float]) -> list[dict[str, Any]]:
+    """Detect through-hole via colliding with a different-net through-hole pad (drill wall or copper overlap)."""
+    out: list[dict[str, Any]] = []
+    wall_min = float(th.get("via_wall_min", VIA_HOLE_WALL_MIN_MM))
+    vias = board.get("vias") or []
+    th_pads = [p for p in (board.get("pads") or []) if float(p.get("hole", 0.0)) > 0.0]
+    if not vias or not th_pads:
+        return out
+
+    cell = 2.5
+    pad_grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for idx, p in enumerate(th_pads):
+        px, py = float(p["x"]), float(p["y"])
+        r = max(float(p.get("w", 0.8)), float(p.get("h", 0.8)), float(p.get("hole", 0.5))) * 0.5 + wall_min + 0.5
+        for cx, cy in _cells_for_bbox(px - r, py - r, px + r, py + r, cell):
+            pad_grid[(cx, cy)].append(idx)
+
+    for v in vias:
+        vx, vy = float(v["x"]), float(v["y"])
+        vh = float(v.get("hole", 0.0))
+        if vh <= 0.0:
+            continue
+        vnet = str(v.get("net") or "")
+        gk = (int(math.floor(vx / cell)), int(math.floor(vy / cell)))
+        for idx in pad_grid.get(gk, ()):
+            p = th_pads[idx]
+            pnet = str(p.get("net") or "")
+            if vnet and pnet and vnet == pnet:
+                continue
+            ph = float(p.get("hole", 0.0))
+            wall_gap = math.hypot(vx - float(p["x"]), vy - float(p["y"])) - 0.5 * (vh + ph)
+            if wall_gap < wall_min - 1e-4:
+                pref = f"{p.get('ref', '?')}.{p.get('num', '?')}"
+                d_obj = _diag(
+                    "GEOM-DRILL-COLLISION", "ERROR", 12, vnet or pnet or None, (vx, vy),
+                    f"Via ('{vnet or 'NC'}', Ø{vh:.2f}mm) collides with through-hole pad {pref} "
+                    f"('{pnet or 'NC'}', Ø{ph:.2f}mm): drill-wall gap {wall_gap:.3f} mm < {wall_min:.3f} mm.",
+                    f"Move the via away from {pref} so drill walls keep >= {wall_min:.3f} mm clearance.",
+                )
+                d_obj["refs"] = [pref]
+                out.append(d_obj)
+                break
+    return out
+
+
 def check_manufacturing_geometry(
     board: dict[str, Any],
     thresholds: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
-    """Run deterministic manufacturing / DFM rules (P0 rule pack).
+    """Run deterministic manufacturing / DFM / connectivity / clearance rules (P0 rule pack).
 
     All thresholds are millimetres and default to the JLC 6-layer 1 oz baseline
     in ``DEFAULT_RULE_THRESHOLDS``. Override per call for a different board house.
@@ -779,6 +1342,9 @@ def check_manufacturing_geometry(
     diagnostics.extend(_rule_via_annular_wall(board, th))
     diagnostics.extend(_rule_edge_clearance(board, th))
     diagnostics.extend(_rule_via_in_pad(board, th))
+    diagnostics.extend(_rule_unconnected_nets(board, th))
+    diagnostics.extend(_rule_different_net_clearance(board, th))
+    diagnostics.extend(_rule_drill_collision(board, th))
     return diagnostics
 
 
@@ -854,6 +1420,11 @@ def run_board_audit(
             "via_annular_wall": _n("GEOM-VIA-ANNULAR-WALL"),
             "edge_clearance": _n("GEOM-EDGE-CLEARANCE"),
             "via_in_pad": _n("GEOM-VIA-IN-PAD"),
+            "unconnected_nets": _n("TOPO-UNCONNECTED-NET"),
+            "unpoured_outlines": _n("TOPO-UNPOURED-OUTLINE"),
+            "clearance_shorts": _n("GEOM-CLEARANCE-SHORT"),
+            "clearance_errors": _n("GEOM-CLEARANCE"),
+            "drill_collisions": _n("GEOM-DRILL-COLLISION"),
             "elapsed_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
             "thresholds": {
                 k: round(v, 4)

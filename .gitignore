@@ -31,8 +31,16 @@ debug.log
 *.sqlite
 *.db
 
-# Generated standalone reports
+# Generated standalone reports & local media (never commit competition/demo videos)
 *.audit.html
+*.mp4
+*.srt
+*.mkv
+*.avi
+*.mov
+*.webm
+*.wav
+*.mp3
 out/
 tmp/
 .DS_Store

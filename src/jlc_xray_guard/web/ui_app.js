@@ -65,11 +65,20 @@
     dmmLastResult: null,
     dmmOzScale: 1.0, // 1.0 = default 2oz outer; 0.5 = 1oz outer
 
-    // LAN Web App Server state (auto-detected)
+    // LAN Web App Server & EasyEDA Pro Live Bidirectional Sync state (auto-detected)
     lanMode: false,
     lanInfo: null,
     lanProjects: [],
     activeProjectId: null,
+    liveSyncEnabled: true,
+    lcedaConnected: false,
+    lcedaMarkersOn: false,
+    lcedaSplitOn: false,
+    lcedaXrayOn: false,
+    lastBoardEtag: null,
+    _syncPollTimer: null,
+    _syncBusy: false,
+    _toastTimer: null,
     _saveReviewTimer: null,
     _focusReportTimer: null,
     _lastChainSummary: '',
@@ -138,7 +147,19 @@
     return '';
   }
 
-  function loadBoard(board) {
+  function loadBoard(board, opts = {}) {
+    const preserveView = Boolean(opts && opts.preserveView && app.board && app.renderer);
+    const savedCam = preserveView ? {
+      camX: app.renderer.camX,
+      camY: app.renderer.camY,
+      zoom: app.renderer.zoom,
+      mirrorX: app.renderer.mirrorX,
+      showPours: app.renderer.showPours,
+      visibleLayers: new Set(app.renderer.visibleLayers),
+      selectedRef: app.selectedCompId && app.compById.get(app.selectedCompId) ? app.compById.get(app.selectedCompId).ref : null,
+      selectedNet: app.selectedNet || null,
+    } : null;
+
     stopPlay();
     app.board = board;
     app.compById = new Map(board.components.map(c => [c.id, c]));
@@ -160,6 +181,17 @@
     loadReviews();
 
     app.renderer.setBoard(board);
+    if (savedCam) {
+      app.renderer.camX = savedCam.camX;
+      app.renderer.camY = savedCam.camY;
+      app.renderer.zoom = savedCam.zoom;
+      app.renderer.mirrorX = savedCam.mirrorX;
+      app.renderer.showPours = savedCam.showPours;
+      const validIds = new Set(board.meta.layers.map(l => l.id));
+      const kept = Array.from(savedCam.visibleLayers).filter(id => validIds.has(id));
+      if (kept.length) app.renderer.visibleLayers = new Set(kept);
+      app.renderer.animCam = null;
+    }
     renderLayerBar();
     updateBoardMeta();
     renderLeftList();
@@ -167,7 +199,17 @@
     renderChainStrip(null);
     updateCanvasHud();
     renderDmmPanel();
-    closeSplitOverlay();
+    if (!preserveView) closeSplitOverlay();
+
+    if (savedCam) {
+      if (savedCam.selectedRef) {
+        const nextComp = board.components.find(c => c.ref === savedCam.selectedRef);
+        if (nextComp) selectComponent(nextComp.id, false, { silentLceda: true });
+      } else if (savedCam.selectedNet && board.nets[savedCam.selectedNet]) {
+        selectNet(savedCam.selectedNet, null, false, false);
+      }
+      app.renderer.requestDraw();
+    }
   }
 
   function updateBoardMeta() {
@@ -524,7 +566,7 @@
     }
   }
 
-  function selectComponent(compId, fly = true) {
+  function selectComponent(compId, fly = true, opts = {}) {
     stopPlay();
     const c = app.compById.get(compId);
     if (!c) return;
@@ -546,6 +588,9 @@
     renderLeftList();
     renderRightInspector();
     updateCanvasHud();
+    if (!opts.silentLceda && app.lanMode && app.liveSyncEnabled && app.lcedaConnected && app.activeProjectId) {
+      pushFocusToLceda(c.ref, false);
+    }
   }
 
   function isolateIcEcosystem(compId) {
@@ -1044,6 +1089,22 @@
       const specsRows = Object.entries(comp.specs || {}).slice(0, 8)
         .map(([k, v]) => `<div class="kv-k">${escHtml(k)}</div><div class="kv-v">${escHtml(v)}</div>`).join('');
 
+      const liveSyncHtml = (app.lanMode && app.lanInfo && app.lanInfo.lcedaAvailable && app.activeProjectId) ? `
+        <div class="lceda-sync-card">
+          <div class="lceda-sync-head">
+            <span>🔗 嘉立创双向联动 · ${escHtml(comp.ref)}</span>
+            <button class="btn btn-xs active" id="btnCompFocusLceda" title="在嘉立创 EDA 中立即高亮放大此器件（自动隐藏铺铜）">🎯 嘉立创定位</button>
+          </div>
+          <div class="nudge-row">
+            <span style="font-size:10.5px;color:var(--text-muted);">双向回写(0.2mm):</span>
+            <button class="btn btn-xs" data-nudge="-0.2,0,0" title="在嘉立创左移 0.2mm 并保存回刷">←</button>
+            <button class="btn btn-xs" data-nudge="0.2,0,0" title="在嘉立创右移 0.2mm 并保存回刷">→</button>
+            <button class="btn btn-xs" data-nudge="0,0.2,0" title="在嘉立创上移 0.2mm 并保存回刷">↑</button>
+            <button class="btn btn-xs" data-nudge="0,-0.2,0" title="在嘉立创下移 0.2mm 并保存回刷">↓</button>
+            <button class="btn btn-xs" data-nudge="0,0,90" title="在嘉立创逆时针旋 90° 并保存回刷">↻90°</button>
+          </div>
+        </div>` : '';
+
       ov.innerHTML = `
         <div class="insp-title">
           <span>📦 器件详情 · ${escHtml(comp.ref)}</span>
@@ -1058,8 +1119,17 @@
           <div class="kv-k">描述</div><div class="kv-v" style="font-family:var(--font-sans);color:var(--text-muted);">${escHtml(comp.desc || '-')}</div>
           <div class="kv-k">规格书</div><div class="kv-v">${dsLink}</div>
           ${specsRows}
-        </div>`;
+        </div>
+        ${liveSyncHtml}`;
       $('btnEcoMode').addEventListener('click', () => isolateIcEcosystem(comp.id));
+      const bfl = $('btnCompFocusLceda');
+      if (bfl) bfl.addEventListener('click', () => pushFocusToLceda(comp.ref, true));
+      ov.querySelectorAll('[data-nudge]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const [dx, dy, dr] = btn.dataset.nudge.split(',').map(Number);
+          applyLiveMoveToLceda(comp.ref, dx, dy, dr);
+        });
+      });
 
       renderAuditBox(`comp:${comp.ref}`, `器件 ${comp.ref} (${comp.value})`);
 
@@ -1839,6 +1909,9 @@
       app.renderer.showPours = !app.renderer.showPours;
       this.classList.toggle('active', app.renderer.showPours);
       app.renderer.requestDraw();
+      if (app.lanMode && app.liveSyncEnabled && app.lcedaConnected && app.activeProjectId) {
+        syncPoursToLceda(app.renderer.showPours);
+      }
     });
     $('btnMasks').addEventListener('click', function () {
       app.renderer.showMasks = !app.renderer.showMasks;
@@ -1975,8 +2048,62 @@
 
     $('btnLanSync').addEventListener('click', async () => {
       if (!app.lanMode) return;
-      await loadBoardFromLan(app.activeProjectId);
+      await loadBoardFromLan(app.activeProjectId, { preserveView: true });
+      showSyncToast('🔄 已从磁盘强制同步最新 PCB 几何', 'ok');
     });
+    $('btnAutoSync').addEventListener('click', function () {
+      app.liveSyncEnabled = !app.liveSyncEnabled;
+      this.classList.toggle('active', app.liveSyncEnabled);
+      updateLiveSyncBadge();
+      if (app.liveSyncEnabled) {
+        startLiveSyncPoller();
+        showSyncToast('🔗 已开启嘉立创双向实时联动（保存自动热刷新 + 跨软件互控）', 'ok');
+      } else {
+        stopLiveSyncPoller();
+        showSyncToast('⏸ 已暂停自动双向联动', 'warn');
+      }
+    });
+    $('btnPullLceda').addEventListener('click', pullSelectionFromLceda);
+    $('btnPushLceda').addEventListener('click', () => {
+      const c = app.selectedCompId ? app.compById.get(app.selectedCompId) : null;
+      if (!c) {
+        showSyncToast('⚠️ 请先在审板台点击选中一个器件，再推到嘉立创定位', 'warn');
+        return;
+      }
+      pushFocusToLceda(c.ref, true);
+    });
+    $('btnLcedaMark').addEventListener('click', async function () {
+      const next = !app.lcedaMarkersOn;
+      const ok = await runLcedaQuickAction(next ? '画布标红所有错件' : '清除红圈标记');
+      if (ok) {
+        app.lcedaMarkersOn = next;
+        this.classList.toggle('active', next);
+        this.textContent = next ? '🧹 清红圈' : '🔴 标红错件';
+      }
+    });
+    $('btnLcedaSplit').addEventListener('click', async function () {
+      const next = !app.lcedaSplitOn;
+      const c = app.selectedCompId ? app.compById.get(app.selectedCompId) : null;
+      const cmd = next ? (c ? `分屏对照查 ${c.ref}` : '分屏对照原理图和PCB') : '合并分屏';
+      const ok = await runLcedaQuickAction(cmd);
+      if (ok) {
+        app.lcedaSplitOn = next;
+        this.classList.toggle('active', next);
+        this.textContent = next ? '📐 合并分屏' : '⚡ 分屏对照';
+      }
+    });
+    $('btnLcedaXray').addEventListener('click', async function () {
+      const next = !app.lcedaXrayOn;
+      const ok = await runLcedaQuickAction(next ? 'X光单层聚焦顶层' : '退出单层聚焦');
+      if (ok) {
+        app.lcedaXrayOn = next;
+        this.classList.toggle('active', next);
+        this.textContent = next ? '☀️ 退出X光' : '🔦 X光单层';
+      }
+    });
+    $('btnLcedaSilk').addEventListener('click', () => runLcedaQuickAction('整理丝印'));
+    $('btnLcedaGate').addEventListener('click', () => runLcedaQuickAction('跑一遍投板前总闸门检查'));
+    $('btnLceda3D').addEventListener('click', () => runLcedaQuickAction('看看 3D 视图'));
     $('btnLanQr').addEventListener('click', openLanQrModal);
     $('btnCloseLanQr').addEventListener('click', () => $('lanQrModal').classList.remove('open'));
     $('lanQrModal').addEventListener('click', ev => { if (ev.target === $('lanQrModal')) $('lanQrModal').classList.remove('open'); });
@@ -2019,6 +2146,19 @@
       $('btnLanLib').style.display = '';
       $('btnLanSync').style.display = '';
       $('btnLanQr').style.display = '';
+      if (app.lanInfo.hasLiveSync) {
+        $('btnAutoSync').style.display = '';
+        if (app.lanInfo.lcedaAvailable) {
+          $('btnPullLceda').style.display = '';
+          $('btnPushLceda').style.display = '';
+          $('btnLcedaMark').style.display = '';
+          $('btnLcedaSplit').style.display = '';
+          $('btnLcedaXray').style.display = '';
+          $('btnLcedaSilk').style.display = '';
+          $('btnLcedaGate').style.display = '';
+          $('btnLceda3D').style.display = '';
+        }
+      }
 
       const pRes = await fetch('/api/projects');
       if (pRes.ok) {
@@ -2030,6 +2170,7 @@
       if (targetId) {
         await loadBoardFromLan(targetId);
         applyUrlHashPreset();
+        if (app.liveSyncEnabled) startLiveSyncPoller();
       } else {
         app.renderer.resize();
       }
@@ -2038,18 +2179,229 @@
     }
   }
 
-  async function loadBoardFromLan(projectId) {
-    $('boardMeta').textContent = '正在从局域网服务器加载 PCB 数据...';
+  function showSyncToast(msg, level = 'ok', ms = 3200) {
+    const el = $('syncToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'sync-toast ' + level;
+    el.style.display = 'block';
+    clearTimeout(app._toastTimer);
+    app._toastTimer = setTimeout(() => { el.style.display = 'none'; }, ms);
+  }
+
+  function updateLiveSyncBadge() {
+    const btn = $('btnAutoSync');
+    if (!btn) return;
+    if (!app.liveSyncEnabled) {
+      btn.textContent = '🔗 联动已停';
+      btn.classList.remove('active');
+    } else if (app.lcedaConnected) {
+      btn.textContent = '🔗 已连嘉立创';
+      btn.classList.add('active');
+    } else {
+      btn.textContent = '🔗 磁盘监听中';
+      btn.classList.add('active');
+    }
+  }
+
+  function stopLiveSyncPoller() {
+    if (app._syncPollTimer) { clearInterval(app._syncPollTimer); app._syncPollTimer = null; }
+  }
+
+  function startLiveSyncPoller() {
+    stopLiveSyncPoller();
+    if (!app.lanMode || !app.liveSyncEnabled) return;
+    const tick = async () => {
+      if (!app.liveSyncEnabled || !app.activeProjectId || app._syncBusy || document.hidden) return;
+      try {
+        const r = await fetch(`/api/sync/status?id=${encodeURIComponent(app.activeProjectId)}`);
+        if (!r.ok) return;
+        const st = await r.json();
+        const prevConn = app.lcedaConnected;
+        app.lcedaConnected = Boolean(st.lcedaConnected);
+        if (prevConn !== app.lcedaConnected) updateLiveSyncBadge();
+        if (st.etag && app.lastBoardEtag && st.etag !== app.lastBoardEtag) {
+          app._syncBusy = true;
+          try {
+            await loadBoardFromLan(app.activeProjectId, { preserveView: true });
+            showSyncToast(`🔄 检测到嘉立创已修改并保存 (${st.mtimeIso})，审板台已自动同步！`, 'ok', 4200);
+          } finally {
+            app._syncBusy = false;
+          }
+        } else if (st.etag && !app.lastBoardEtag) {
+          app.lastBoardEtag = st.etag;
+        }
+      } catch (_) {}
+    };
+    tick();
+    app._syncPollTimer = setInterval(tick, 1600);
+  }
+
+  async function pushFocusToLceda(ref, bringToFront = true) {
+    if (!app.activeProjectId || !ref) return;
+    try {
+      const r = await fetch('/api/sync/focus-lceda', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: app.activeProjectId,
+          ref,
+          hidePours: !app.renderer.showPours,
+          bringToFront,
+        }),
+      });
+      const data = await r.json();
+      if (data.ok) {
+        app.lcedaConnected = true;
+        updateLiveSyncBadge();
+        const pourNote = data.pourState && data.pourState.poursHidden ? ' · 已隐藏铺铜' : '';
+        if (bringToFront) showSyncToast(`🎯 嘉立创已定位并放大 ${(data.matchedRefs || [ref]).join(', ')}${pourNote}`, 'ok');
+      } else if (bringToFront) {
+        showSyncToast(`⚠️ 嘉立创定位失败: ${data.error || '请检查工程是否含 .eprj3'}`, 'warn');
+      }
+    } catch (e) {
+      if (bringToFront) showSyncToast(`❌ 联动通信失败: ${e.message}`, 'err');
+    }
+  }
+
+  async function pullSelectionFromLceda() {
+    if (!app.activeProjectId) return;
+    try {
+      const r = await fetch('/api/sync/pull-selection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: app.activeProjectId }),
+      });
+      const data = await r.json();
+      app.lcedaConnected = Boolean(data.connected);
+      updateLiveSyncBadge();
+      if (!data.connected) {
+        showSyncToast('⚠️ 嘉立创 EDA 尚未打开此工程窗口', 'warn');
+        return;
+      }
+      const refs = data.selectedRefs || [];
+      const nets = data.selectedNets || [];
+      if (refs.length) {
+        const hit = app.board.components.find(c => c.ref.toUpperCase() === refs[0].toUpperCase());
+        if (hit) {
+          selectComponent(hit.id, true, { silentLceda: true });
+          showSyncToast(`📥 已同步嘉立创当前选中器件：${hit.ref} (${hit.value})`, 'ok');
+          return;
+        }
+      }
+      if (nets.length && app.board.nets[nets[0]]) {
+        selectNet(nets[0], null, false, true);
+        showSyncToast(`📥 已同步嘉立创当前选中网络：${nets[0]}`, 'ok');
+        return;
+      }
+      showSyncToast('ℹ️ 嘉立创画布当前未选中器件或走线，请先在嘉立创点选目标再拉取', 'warn');
+    } catch (e) {
+      showSyncToast(`❌ 拉取选中失败: ${e.message}`, 'err');
+    }
+  }
+
+  async function syncPoursToLceda(visible) {
+    if (!app.activeProjectId) return;
+    try {
+      const r = await fetch('/api/sync/pours', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: app.activeProjectId, visible }),
+      });
+      const data = await r.json();
+      if (data.ok) {
+        showSyncToast(visible ? '🧱 嘉立创已同步恢复铺铜显示' : '👁 嘉立创已同步隐藏铺铜（保留边框不改盘）', 'ok');
+      }
+    } catch (_) {}
+  }
+
+  async function runLcedaQuickAction(command) {
+    if (!app.activeProjectId) return false;
+    showSyncToast(`⚡ 正在驱动嘉立创执行：${command} ...`, 'ok', 2800);
+    try {
+      const r = await fetch('/api/sync/lceda-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: app.activeProjectId, command }),
+      });
+      const data = await r.json();
+      if (data.ok) {
+        app.lcedaConnected = true;
+        updateLiveSyncBadge();
+        const gateStep = (data.steps || []).find(s => s.action === 'PRE_TAPEOUT_GATE');
+        if (gateStep && gateStep.result) {
+          const v = gateStep.result.verdict;
+          const msg = v === 'GO'
+            ? `🟢 投板总闸门放行 GO (${gateStep.result.elapsedSec}s) · 离线与官方 DRC 全绿！`
+            : (v === 'GO_WITH_LAYOUT_ADVISORIES'
+              ? `🟡 投板电气放行 (${gateStep.result.elapsedSec}s) · 原生 DRC 与离线电气 0 错（含少量布局间距建议）`
+              : `🔴 投板总闸门拦截 NO-GO · 发现 ${gateStep.result.errorPointsCount} 处错点（已在嘉立创画布标红）`);
+          showSyncToast(msg, v === 'GO' ? 'ok' : (v === 'GO_WITH_LAYOUT_ADVISORIES' ? 'warn' : 'err'), 5500);
+          return true;
+        }
+        showSyncToast(`✅ 嘉立创已完成：${command}`, 'ok');
+        return true;
+      } else {
+        showSyncToast(`⚠️ 执行未完全通过: ${data.reason || data.error || '请检查嘉立创窗口或错点红圈'}`, 'warn', 4500);
+        return false;
+      }
+    } catch (e) {
+      showSyncToast(`❌ 指令调用失败: ${e.message}`, 'err');
+      return false;
+    }
+  }
+
+  async function applyLiveMoveToLceda(ref, dxMm, dyMm, drot) {
+    if (!app.activeProjectId || !ref) return;
+    app._syncBusy = true;
+    showSyncToast(`🔧 正在向嘉立创精确回写 ${ref} (Δx=${dxMm}, Δy=${dyMm}, Δθ=${drot}°) ...`, 'ok', 2500);
+    try {
+      const r = await fetch('/api/sync/apply-move', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: app.activeProjectId,
+          ref,
+          dx_mm: dxMm,
+          dy_mm: dyMm,
+          drot,
+          save: true,
+        }),
+      });
+      const data = await r.json();
+      if (data.ok) {
+        await loadBoardFromLan(app.activeProjectId, { preserveView: true });
+        showSyncToast(
+          `✅ 双向回写完成！${ref} → (${data.after.x_mm}, ${data.after.y_mm}) mm ${data.after.rotation}°（嘉立创与审板台已同步）`,
+          'ok',
+          4200,
+        );
+      } else {
+        showSyncToast(`⚠️ 嘉立创回写失败: ${data.error || '未知错误'}`, 'err');
+      }
+    } catch (e) {
+      showSyncToast(`❌ 回写请求失败: ${e.message}`, 'err');
+    } finally {
+      app._syncBusy = false;
+    }
+  }
+
+  async function loadBoardFromLan(projectId, opts = {}) {
+    const preserveView = Boolean(opts && opts.preserveView);
+    if (!preserveView) $('boardMeta').textContent = '正在从局域网服务器加载 PCB 数据...';
     const url = projectId ? `/api/board?id=${encodeURIComponent(projectId)}` : '/api/board';
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: res.statusText }));
-      alert('加载工程失败: ' + (err.error || res.statusText));
+      if (!preserveView) alert('加载工程失败: ' + (err.error || res.statusText));
       return;
     }
+    const etag = res.headers.get('ETag');
     const board = await res.json();
     app.activeProjectId = board.meta.projectId || projectId;
-    loadBoard(board);
+    if (etag) app.lastBoardEtag = etag;
+    loadBoard(board, { preserveView });
+    updateLiveSyncBadge();
   }
 
   async function openLanLibrary(forceRescan = false) {

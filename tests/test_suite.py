@@ -762,6 +762,299 @@ class TestJlcXrayGuard(unittest.TestCase):
                 self.assertAlmostEqual(fr_by_ref[ref][0], pads_by_ref[ref]["x"], delta=0.002)
                 self.assertAlmostEqual(fr_by_ref[ref][1], pads_by_ref[ref]["y"], delta=0.002)
 
+    def test_dsh_voice_bridge_dual_channel_prompt_and_redlines(self) -> None:
+        playbook = REPO_ROOT / "docs" / "DSH_COMPUTER_USE_PLAYBOOK.md"
+        bridge = REPO_ROOT / "tools" / "dsh_voice_bridge.py"
+        self.assertTrue(playbook.is_file())
+        self.assertTrue(bridge.is_file())
+
+        for mode, expected_token in (
+            ("audit", "严格只读"),
+            ("modify", "Shift+B"),
+            ("review", "3D 预览"),
+        ):
+            p = subprocess.run(
+                [
+                    sys.executable, "-X", "utf8", str(bridge),
+                    "--project", str(EXAMPLES / "buck_40v3a_module"),
+                    "--mode", mode,
+                    "--text", "帮我检查并定位问题器件",
+                    "--json",
+                ],
+                capture_output=True, text=True, encoding="utf-8", timeout=15,
+            )
+            self.assertEqual(p.returncode, 0, p.stderr)
+            payload = json.loads(p.stdout)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["mode"], mode)
+            prompt = payload["prompt"]
+            self.assertIn("DSH_COMPUTER_USE_PLAYBOOK.md", prompt)
+            self.assertIn("自动布局 / 自动布线", prompt)
+            self.assertIn("Ctrl+F", prompt)
+            self.assertIn(expected_token, prompt)
+
+    def test_live_commander_intent_parsing_project_matching_and_redlines(self) -> None:
+        from jlc_xray_guard.live_commander import parse_intent, resolve_project_from_text
+
+        # 1. Compound natural Chinese command -> ordered multi-action plan
+        it = parse_intent("帮我审一下降压模块并定位到 U1，重铺铜跑一遍官方 DRC，再看背面 3D 视图")
+        self.assertFalse(it.forbidden_autoroute)
+        self.assertEqual(it.actions, ["AUDIT_BOARD", "FOCUS_COMP", "REBUILD_POUR", "RUN_DRC", "VIEW_3D"])
+        self.assertEqual(it.focus_target, "U1")
+        self.assertEqual(it.camera_preset, "bottom")
+
+        # 2. Hard red-line block against auto-routing / one-click black-box generation
+        p_blk = _run_cli("do", "给我自动布线一键生成", "--dry-run", "--json")
+        self.assertEqual(p_blk.returncode, 2)
+        self.assertTrue(json.loads(p_blk.stdout)["blocked"])
+
+        # 3. CLI dry-run resolves project and plans VIEW_3D cleanly
+        p_ok = _run_cli("do", "看看 3D 视图", "--project", str(EXAMPLES / "buck_40v3a_module"), "--dry-run", "--json")
+        self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+        d = json.loads(p_ok.stdout)
+        self.assertTrue(d["ok"])
+        self.assertEqual(d["project"]["name"], "buck_40v3a_module")
+        self.assertEqual(d["intent"]["actions"], ["VIEW_3D"])
+
+        # 4. Semantic alias matches bundled examples cleanly
+        cand = resolve_project_from_text("打开降压模块", candidates=None)
+        self.assertIsNotNone(cand)
+
+    def test_live_commander_pour_visibility_and_session_retry(self) -> None:
+        from jlc_xray_guard.live_commander import LiveLcedaController, parse_intent
+
+        # 1. Default PCB inspection hides copper pours; explicit show/rebuild does not
+        it_view = parse_intent("打开电调板子看看")
+        self.assertEqual(it_view.actions, ["OPEN_PCB"])
+        self.assertTrue(it_view.hide_pours)
+
+        it_hide = parse_intent("隐藏铺铜看看电调的顶层")
+        self.assertIn("HIDE_POURS", it_hide.actions)
+        self.assertIn("LAYER_VIEW", it_hide.actions)
+        self.assertEqual(it_hide.layer_mode, "top")
+        self.assertNotIn("REBUILD_POUR", it_hide.actions)
+        self.assertTrue(it_hide.hide_pours)
+
+        it_show = parse_intent("恢复铺铜")
+        self.assertEqual(it_show.actions, ["SHOW_POURS"])
+        self.assertNotIn("REBUILD_POUR", it_show.actions)
+        self.assertFalse(it_show.hide_pours)
+
+        it_studio = parse_intent("打开双向联动审板台")
+        self.assertEqual(it_studio.actions, ["OPEN_XRAY_WEB"])
+        self.assertEqual(it_studio.web_tool, "studio")
+
+        # 2. Stale-session cache invalidation + 1x transient IPC auto-retry
+        with tempfile.TemporaryDirectory(prefix="jlc_sess_") as td:
+            fake_eprj = Path(td) / "demo.eprj3"
+            fake_eprj.write_text("{}", encoding="utf-8")
+            ctrl = LiveLcedaController(lceda_bin=str(fake_eprj), cache_file=Path(td) / "sessions.json")
+            calls: list[str] = []
+
+            def fake_ensure(path: Path, *, bring_to_front: bool = True):
+                calls.append("ensure")
+                return ("sid-fresh", False)
+
+            def fake_invoke(sid: str, js: str, args_obj=None, timeout: int = 45):
+                calls.append(f"invoke:{sid}")
+                if sid == "sid-stale":
+                    return {"ok": False, "_rc": 1, "error": {"code": "SESSION_NOT_FOUND", "message": "session closed"}}
+                return {"ok": True, "_rc": 0, "value": {"ok": True, "action": "OPEN_PCB"}}
+
+            ctrl.ensure_open_session = fake_ensure  # type: ignore[method-assign]
+            ctrl.invoke_js = fake_invoke  # type: ignore[method-assign]
+            sid_out, res = ctrl.invoke_project_js(fake_eprj, "return {ok:true};", session_id="sid-stale")
+            self.assertEqual(sid_out, "sid-fresh")
+            self.assertTrue(res["ok"])
+            self.assertTrue(res.get("_retried"))
+            self.assertEqual(calls, ["invoke:sid-stale", "ensure", "invoke:sid-fresh"])
+
+    def test_studio_server_bidirectional_sync_api_and_etag_hot_reload(self) -> None:
+        import http.client
+        import shutil
+        import threading
+        from http.server import ThreadingHTTPServer
+        from jlc_xray_guard.studio_server import AuditServerState, make_handler
+
+        with tempfile.TemporaryDirectory(prefix="jlc_sync_srv_") as td:
+            proj_copy = Path(td) / "buck_sync_test"
+            shutil.copytree(EXAMPLES / "buck_40v3a_module", proj_copy)
+            state = AuditServerState([Path(td)], port=0)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
+            port = srv.server_address[1]
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                def _req(method: str, path: str, body: dict | None = None):
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                    headers = {"Content-Type": "application/json"} if body is not None else {}
+                    payload = json.dumps(body).encode("utf-8") if body is not None else None
+                    conn.request(method, path, body=payload, headers=headers)
+                    resp = conn.getresponse()
+                    raw = resp.read().decode("utf-8")
+                    conn.close()
+                    return resp.status, json.loads(raw)
+
+                # 1. /api/info advertises hasLiveSync
+                st_code, info = _req("GET", "/api/info")
+                self.assertEqual(st_code, 200)
+                self.assertTrue(info["hasLiveSync"])
+
+                # 2. /api/projects finds copied project with hasEprj3=True
+                st_code, projs = _req("GET", "/api/projects")
+                self.assertEqual(st_code, 200)
+                self.assertGreaterEqual(len(projs["projects"]), 1)
+                pid = projs["projects"][0]["id"]
+                self.assertTrue(projs["projects"][0]["hasEprj3"])
+
+                # 3. /api/sync/status tracks ETag and detects live disk save immediately!
+                st_code, s1 = _req("GET", f"/api/sync/status?id={pid}")
+                self.assertEqual(st_code, 200)
+                self.assertTrue(s1["ok"])
+                etag1 = s1["etag"]
+
+                pcb_files = list((proj_copy / "PCB").glob("*.epcb2"))
+                self.assertTrue(pcb_files)
+                # Append harmless trailing newline to simulate EasyEDA Pro Ctrl+S save
+                pcb_files[0].write_text(pcb_files[0].read_text(encoding="utf-8") + "\n", encoding="utf-8")
+
+                st_code, s2 = _req("GET", f"/api/sync/status?id={pid}")
+                self.assertEqual(st_code, 200)
+                self.assertNotEqual(etag1, s2["etag"])
+
+                # 4. /api/sync/lceda-action enforces engineering red line (HTTP 403)
+                st_code, blk = _req("POST", "/api/sync/lceda-action", {"id": pid, "command": "给我自动布线一键生成"})
+                self.assertEqual(st_code, 403)
+                self.assertTrue(blk["blocked"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_p0_s10_unconnected_net_thermal_spokes_and_unpoured_outline(self) -> None:
+        # 1. Severed bridge trace on +5V splits U_3V3.1 + C_IN.1 into an orphan island -> ERROR
+        p1 = {**_pad("+5V", 5.0, 5.0), "ref": "U_3V3", "num": "1"}
+        p2 = {**_pad("+5V", 7.0, 5.0), "ref": "C_IN", "num": "1"}
+        p3 = {**_pad("+5V", 15.0, 5.0), "ref": "L_5V", "num": "2"}
+        p4 = {**_pad("+5V", 17.0, 5.0), "ref": "U_3V3", "num": "3"}
+        b_broken = _synthetic_board(
+            pads=[p1, p2, p3, p4],
+            lines=[
+                _line("+5V", 5.0, 5.0, 7.0, 5.0, w=0.25),
+                _line("+5V", 15.0, 5.0, 17.0, 5.0, w=0.25),
+            ],
+        )
+        diags = [d for d in check_manufacturing_geometry(b_broken) if d["rule_id"] == "TOPO-UNCONNECTED-NET"]
+        self.assertEqual(len(diags), 1)
+        self.assertEqual(diags[0]["severity"], "ERROR")
+        self.assertEqual(diags[0]["net"], "+5V")
+
+        # 2. Through-hole pad tied into GND pour exclusively via thermal-relief spokes -> 0 unconnected errors!
+        p_g1 = {**_pad("GND", 5.0, 5.0, w=2.0, h=2.0), "layer": 12, "hole": 1.0, "ref": "J1", "num": "2"}
+        p_g2 = {**_pad("GND", 15.0, 5.0, w=1.0, h=1.0), "layer": 1, "ref": "C1", "num": "2"}
+        b_spoke = _synthetic_board(
+            pads=[p_g1, p_g2],
+            lines=[_line("GND", 15.0, 5.0, 14.0, 5.0, w=0.25)],
+        )
+        b_spoke["pours"] = [{
+            "idx": 0, "net": "GND", "layer": 1, "name": "GND_TOP", "poured": True,
+            "groups": [[
+                [[1.0, 1.0], [19.0, 1.0], [19.0, 19.0], [1.0, 19.0]],
+                [[3.4, 3.4], [6.6, 3.4], [6.6, 6.6], [3.4, 6.6]],  # anti-pad cutout around J1.2
+            ]],
+            "spokes": [{"x1": 5.0, "y1": 5.0, "x2": 7.0, "y2": 5.0, "w": 0.30}],
+        }]
+        unconn_spoke = [d for d in check_manufacturing_geometry(b_spoke) if d["rule_id"] == "TOPO-UNCONNECTED-NET"]
+        self.assertEqual(unconn_spoke, [])
+
+        # 3. Unpoured copper outline (poured=False) triggers explicit WARN
+        b_unpoured = _synthetic_board()
+        b_unpoured["pours"] = [{"idx": 0, "net": "GND", "layer": 1, "name": "GND_FORGOT", "poured": False, "groups": [], "spokes": []}]
+        up_diags = [d for d in check_manufacturing_geometry(b_unpoured) if d["rule_id"] == "TOPO-UNPOURED-OUTLINE"]
+        self.assertEqual(len(up_diags), 1)
+        self.assertEqual(up_diags[0]["severity"], "WARN")
+
+    def test_p0_s11_different_net_short_clearance_and_power_spacing(self) -> None:
+        # 1. Direct crossing short circuit between SIG_A and SIG_B -> GEOM-CLEARANCE-SHORT
+        b_short = _synthetic_board(lines=[
+            _line("SIG_A", 5.0, 5.0, 15.0, 5.0, w=0.20),
+            _line("SIG_B", 10.0, 2.0, 10.0, 8.0, w=0.20),
+        ])
+        shorts = [d for d in check_manufacturing_geometry(b_short) if d["rule_id"] == "GEOM-CLEARANCE-SHORT"]
+        self.assertEqual(len(shorts), 1)
+        self.assertEqual(shorts[0]["severity"], "ERROR")
+
+        # 2. 0.160mm gap: OK for two low-voltage signals, ERROR for +12V_DRV vs VBAT_SENSE (power_clearance=0.195mm)!
+        # Center distance = 0.36mm, each half-width = 0.10mm -> edge-to-edge gap = 0.160mm
+        b_sig = _synthetic_board(lines=[
+            _line("SIG_A", 5.0, 5.00, 15.0, 5.00, w=0.20),
+            _line("SIG_B", 5.0, 5.36, 15.0, 5.36, w=0.20),
+        ])
+        b_pwr = _synthetic_board(lines=[
+            _line("+12V_DRV", 5.0, 5.00, 15.0, 5.00, w=0.20),
+            _line("VBAT_SENSE", 5.0, 5.36, 15.0, 5.36, w=0.20),
+        ])
+        self.assertEqual([d for d in check_manufacturing_geometry(b_sig) if d["rule_id"] == "GEOM-CLEARANCE"], [])
+        pwr_errs = [d for d in check_manufacturing_geometry(b_pwr) if d["rule_id"] == "GEOM-CLEARANCE"]
+        self.assertEqual(len(pwr_errs), 1)
+        self.assertEqual(pwr_errs[0]["severity"], "ERROR")
+
+    def test_p0_s12_drill_collision_and_schdiff_duplicate_pin_conflict(self) -> None:
+        # 1. Through-hole via drilled 0.15mm wall-to-wall from different-net TH pad -> GEOM-DRILL-COLLISION
+        th_pad = {**_pad("VBAT", 10.0, 10.0, w=1.6, h=1.6), "layer": 12, "hole": 1.0, "ref": "J1", "num": "1"}
+        bad_via = _via("GND", 10.80, 10.0, d=0.50, hole=0.30)  # wall gap = 0.80 - 0.65 = 0.15mm < 0.30mm
+        b_drill = _synthetic_board(pads=[th_pad], vias=[bad_via])
+        dc = [d for d in check_manufacturing_geometry(b_drill) if d["rule_id"] == "GEOM-DRILL-COLLISION"]
+        self.assertEqual(len(dc), 1)
+        self.assertEqual(dc[0]["severity"], "ERROR")
+
+        # 2. Duplicate PCB pads on same (ref, pin) carrying conflicting nets -> SCH-PCB-DUPLICATE-PIN-CONFLICT
+        sch = {"pins": [{"ref": "U1", "num": "3", "net": "VCC", "x_mm": 1.0, "y_mm": 1.0}]}
+        pcb = {"pads": [
+            {"ref": "U1", "num": "3", "net": "VCC", "x": 1.0, "y": 1.0},
+            {"ref": "U1", "num": "3", "net": "GND", "x": 2.0, "y": 1.0},
+        ]}
+        res = diff_sch_vs_pcb(sch, pcb)
+        self.assertFalse(res["pass"])
+        dups = [d for d in res["diagnostics"] if d["rule_id"] == "SCH-PCB-DUPLICATE-PIN-CONFLICT"]
+        self.assertEqual(len(dups), 1)
+
+    def test_live_commander_advanced_5_automations_intent_parsing(self) -> None:
+        from jlc_xray_guard.live_commander import parse_intent
+
+        # 1. Canvas red-pen annotation & clear markers
+        it_mark = parse_intent("把电调画布标红所有错件")
+        self.assertIn("ANNOTATE_ERRORS", it_mark.actions)
+        self.assertTrue(it_mark.hide_pours)
+
+        it_clr = parse_intent("清除红圈标记")
+        self.assertEqual(it_clr.actions, ["CLEAR_MARKERS"])
+
+        # 2. Side-by-side SCH <-> PCB split screen without redundant OPEN_SCH
+        it_spl = parse_intent("分屏对照查 CH1 原理图里的 U_DRV1")
+        self.assertIn("SPLIT_SCH_PCB", it_spl.actions)
+        self.assertNotIn("OPEN_SCH", it_spl.actions)
+        self.assertEqual(it_spl.sch_page_hint, "ch1")
+        self.assertEqual(it_spl.focus_target, "U_DRV1")
+
+        it_mrg = parse_intent("合并分屏")
+        self.assertEqual(it_mrg.actions, ["MERGE_SPLIT"])
+
+        # 3. Single-layer X-ray greyscale focus & exit
+        it_xr = parse_intent("X光单层聚焦内层2电源层")
+        self.assertEqual(it_xr.actions, ["XRAY_LAYER"])
+        self.assertEqual(it_xr.xray_layer, 16)
+
+        it_xr0 = parse_intent("退出单层聚焦")
+        self.assertEqual(it_xr0.actions, ["XRAY_LAYER"])
+        self.assertEqual(it_xr0.xray_layer, 0)
+
+        # 4. Silkscreen tidy & Pre-Tapeout master gate
+        it_silk = parse_intent("一键整理丝印")
+        self.assertEqual(it_silk.actions, ["TIDY_SILKSCREEN"])
+
+        it_gate = parse_intent("跑一遍投板前总闸门检查")
+        self.assertEqual(it_gate.actions, ["PRE_TAPEOUT_GATE"])
+
 
 if __name__ == "__main__":
     unittest.main()

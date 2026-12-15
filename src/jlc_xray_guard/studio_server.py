@@ -38,6 +38,15 @@ REVIEWS_DB = STATE_DIR / "reviews_db.json"
 LIVE_FOCUS_FILE = STATE_DIR / "live_focus.json"
 
 from .epcb_parser import extract_from_path
+from .live_commander import (
+    LiveLcedaController,
+    execute_command,
+    focus_component_live,
+    get_live_selection,
+    move_component_live,
+    resolve_eprj3_for_pcb_file,
+    set_pour_visibility_live,
+)
 
 
 def default_scan_roots() -> list[Path]:
@@ -294,6 +303,9 @@ class AuditServerState:
         self.focus_lock = threading.Lock()
         self.focus_seq = 0
         self.live_focus: dict[str, Any] = {}
+        self.lceda_lock = threading.Lock()
+        self._lceda_ctrl = LiveLcedaController()
+        self._lceda_sessions_cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self.scan_projects()
 
     def scan_projects(self) -> list[dict[str, Any]]:
@@ -323,6 +335,7 @@ class AuditServerState:
                         name = p.parent.parent.name
                     else:
                         name = p.stem
+                    eprj3 = resolve_eprj3_for_pcb_file(p)
                     found.append({
                         "id": pid,
                         "name": name,
@@ -332,7 +345,9 @@ class AuditServerState:
                         "mtime": st.st_mtime,
                         "mtimeIso": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
                         "folder": p.parent.name,
+                        "hasEprj3": eprj3 is not None,
                         "_path": Path(rp),
+                        "_eprj3": eprj3,
                     })
         found.sort(key=lambda x: x["mtime"], reverse=True)
         with self.lock:
@@ -342,6 +357,177 @@ class AuditServerState:
     @staticmethod
     def _public_proj(item: dict[str, Any]) -> dict[str, Any]:
         return {k: v for k, v in item.items() if not k.startswith("_")}
+
+    def get_project_item(self, pid: str) -> dict[str, Any] | None:
+        with self.lock:
+            item = self.projects_by_id.get(pid)
+        if item is None:
+            self.scan_projects()
+            with self.lock:
+                item = self.projects_by_id.get(pid)
+        return item
+
+    def invalidate_board_cache(self, pid: str) -> None:
+        with self.lock:
+            self.board_cache.pop(pid, None)
+
+    def _cached_alive_sessions(self, max_age_s: float = 3.0) -> list[dict[str, Any]]:
+        if not self._lceda_ctrl.is_available():
+            return []
+        now = time.monotonic()
+        ts, cached = self._lceda_sessions_cache
+        if (now - ts) < max_age_s:
+            return cached
+        if not self.lceda_lock.acquire(blocking=False):
+            return cached
+        try:
+            sessions = self._lceda_ctrl.list_sessions()
+            alive = [
+                s for s in sessions
+                if str(s.get("status") or "").lower() == "alive" and s.get("headless") is not True
+            ]
+            self._lceda_sessions_cache = (time.monotonic(), alive)
+            return alive
+        except Exception:
+            return cached
+        finally:
+            self.lceda_lock.release()
+
+    def _match_alive_session(self, eprj3: Path | None) -> dict[str, Any] | None:
+        if eprj3 is None:
+            return None
+        target_norm = str(eprj3.resolve()).replace("\\", "/").lower()
+        target_dir = str(eprj3.parent.resolve()).replace("\\", "/").lower()
+        for sess in self._cached_alive_sessions():
+            spath = str(sess.get("path") or sess.get("projectPath") or "")
+            if not spath:
+                continue
+            sp_norm = spath.replace("\\", "/").lower()
+            sp_dir = str(Path(spath).parent).replace("\\", "/").lower()
+            if sp_norm == target_norm or sp_dir == target_dir:
+                return sess
+        return None
+
+    def get_sync_status(self, pid: str) -> dict[str, Any] | None:
+        item = self.get_project_item(pid)
+        if item is None:
+            return None
+        p: Path = item["_path"]
+        if not p.is_file():
+            return None
+        st = p.stat()
+        etag = f'"{pid}-{st.st_mtime_ns}-{st.st_size}"'
+        eprj3: Path | None = item.get("_eprj3")
+        sch_mtime_ns = 0
+        if eprj3 is not None:
+            sch_dir = eprj3.parent / "SHEET"
+            if sch_dir.is_dir():
+                for sf in sch_dir.glob("*.esch2"):
+                    try:
+                        sch_mtime_ns = max(sch_mtime_ns, sf.stat().st_mtime_ns)
+                    except OSError:
+                        pass
+        sess = self._match_alive_session(eprj3)
+        return {
+            "ok": True,
+            "projectId": pid,
+            "name": item["name"],
+            "etag": etag,
+            "mtimeNs": st.st_mtime_ns,
+            "mtimeIso": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+            "sizeKB": round(st.st_size / 1024.0, 1),
+            "schMtimeNs": sch_mtime_ns,
+            "hasEprj3": eprj3 is not None,
+            "lcedaAvailable": self._lceda_ctrl.is_available(),
+            "lcedaConnected": sess is not None,
+            "lcedaSessionId": str(sess.get("sessionId") or sess.get("id") or "") if sess else "",
+        }
+
+    def sync_focus_lceda(
+        self,
+        pid: str,
+        refs: str | list[str],
+        *,
+        hide_pours: bool = True,
+        bring_to_front: bool = True,
+    ) -> dict[str, Any]:
+        item = self.get_project_item(pid)
+        if item is None:
+            return {"ok": False, "error": "工程不存在"}
+        eprj3: Path | None = item.get("_eprj3")
+        if eprj3 is None:
+            return {"ok": False, "error": "当前文件不是 .eprj3 文件夹工程，无法双向直控嘉立创"}
+        with self.lceda_lock:
+            res = focus_component_live(eprj3, refs, hide_pours=hide_pours, bring_to_front=bring_to_front)
+            self._lceda_sessions_cache = (0.0, [])
+            return res
+
+    def sync_pull_selection(self, pid: str) -> dict[str, Any]:
+        item = self.get_project_item(pid)
+        if item is None:
+            return {"ok": False, "error": "工程不存在"}
+        eprj3: Path | None = item.get("_eprj3")
+        if eprj3 is None:
+            return {"ok": False, "connected": False, "error": "当前文件不是 .eprj3 文件夹工程"}
+        with self.lceda_lock:
+            return get_live_selection(eprj3)
+
+    def sync_set_pours(self, pid: str, visible: bool) -> dict[str, Any]:
+        item = self.get_project_item(pid)
+        if item is None:
+            return {"ok": False, "error": "工程不存在"}
+        eprj3: Path | None = item.get("_eprj3")
+        if eprj3 is None:
+            return {"ok": False, "error": "当前文件不是 .eprj3 文件夹工程"}
+        with self.lceda_lock:
+            return set_pour_visibility_live(eprj3, visible=visible, bring_to_front=False)
+
+    def sync_lceda_action(self, pid: str, command: str) -> dict[str, Any]:
+        item = self.get_project_item(pid)
+        if item is None:
+            return {"ok": False, "error": "工程不存在"}
+        eprj3: Path | None = item.get("_eprj3")
+        if eprj3 is None:
+            return {"ok": False, "error": "当前文件不是 .eprj3 文件夹工程"}
+        with self.lceda_lock:
+            res = execute_command(command, project=eprj3)
+            self._lceda_sessions_cache = (0.0, [])
+            return res
+
+    def sync_apply_move(
+        self,
+        pid: str,
+        ref: str,
+        *,
+        dx_mm: float = 0.0,
+        dy_mm: float = 0.0,
+        x_mm: float | None = None,
+        y_mm: float | None = None,
+        rotation: float | None = None,
+        drot: float = 0.0,
+        save: bool = True,
+        rebuild_pours: bool = False,
+    ) -> dict[str, Any]:
+        item = self.get_project_item(pid)
+        if item is None:
+            return {"ok": False, "error": "工程不存在"}
+        eprj3: Path | None = item.get("_eprj3")
+        if eprj3 is None:
+            return {"ok": False, "error": "当前文件不是 .eprj3 文件夹工程"}
+        with self.lceda_lock:
+            res = move_component_live(
+                eprj3, ref,
+                dx_mm=dx_mm, dy_mm=dy_mm, x_mm=x_mm, y_mm=y_mm,
+                rotation=rotation, drot=drot,
+                save=save, rebuild_pours=rebuild_pours, bring_to_front=False,
+            )
+        if res.get("ok"):
+            self.invalidate_board_cache(pid)
+            status = self.get_sync_status(pid)
+            if status:
+                res["etag"] = status["etag"]
+                res["mtimeIso"] = status["mtimeIso"]
+        return res
 
     def get_board_gzip(self, pid: str) -> tuple[bytes, str] | None:
         with self.lock:
@@ -397,7 +583,7 @@ class AuditServerState:
             rec["seq"] = self.focus_seq
             rec["serverTs"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             self.live_focus = rec
-            fd, tmp_name = tempfile.mkstemp(dir=str(ROOT), prefix=".focus_", suffix=".tmp")
+            fd, tmp_name = tempfile.mkstemp(dir=str(STATE_DIR), prefix=".focus_", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     json.dump(rec, f, ensure_ascii=False, indent=2)
@@ -438,7 +624,7 @@ class AuditServerState:
                 except Exception:
                     all_db = {}
             all_db[fp] = payload
-            fd, tmp_name = tempfile.mkstemp(dir=str(ROOT), prefix=".reviews_", suffix=".tmp")
+            fd, tmp_name = tempfile.mkstemp(dir=str(STATE_DIR), prefix=".reviews_", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     json.dump(all_db, f, ensure_ascii=False, indent=2)
@@ -504,7 +690,21 @@ def make_handler(state: AuditServerState) -> type[BaseHTTPRequestHandler]:
                     "lanUrls": [f"http://{ip}:{state.port}" for ip in ips],
                     "localUrl": f"http://127.0.0.1:{state.port}",
                     "scanRoots": [str(r) for r in state.scan_roots],
+                    "lcedaAvailable": state._lceda_ctrl.is_available(),
+                    "hasLiveSync": True,
                 })
+                return
+
+            if path == "/api/sync/status":
+                pid = (qs.get("id") or [""])[0].strip()
+                if not pid:
+                    projs = state.scan_projects()
+                    pid = projs[0]["id"] if projs else ""
+                status = state.get_sync_status(pid) if pid else None
+                if status is None:
+                    self._send_json({"ok": False, "error": "工程不存在"}, status=404)
+                    return
+                self._send_json(status)
                 return
 
             if path == "/api/projects":
@@ -623,6 +823,76 @@ def make_handler(state: AuditServerState) -> type[BaseHTTPRequestHandler]:
                     self._send_json({"ok": ok})
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, status=400)
+                return
+            if path.startswith("/api/sync/"):
+                try:
+                    length = int(self.headers.get("Content-Length") or "0")
+                    if length <= 0 or length > 262144:
+                        self._send_json({"ok": False, "error": "Invalid sync payload size"}, status=400)
+                        return
+                    body = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(body, dict):
+                        self._send_json({"ok": False, "error": "Sync payload must be JSON object"}, status=400)
+                        return
+                    pid = str(body.get("id") or "").strip()
+                    if not pid:
+                        self._send_json({"ok": False, "error": "Missing project 'id'"}, status=400)
+                        return
+
+                    if path == "/api/sync/focus-lceda":
+                        refs = body.get("refs") or ([body["ref"]] if body.get("ref") else [])
+                        if not refs:
+                            self._send_json({"ok": False, "error": "Missing 'ref' or 'refs'"}, status=400)
+                            return
+                        res = state.sync_focus_lceda(
+                            pid, refs,
+                            hide_pours=bool(body.get("hidePours", True)),
+                            bring_to_front=bool(body.get("bringToFront", True)),
+                        )
+                        self._send_json(res, status=200 if res.get("ok") else 422)
+                        return
+
+                    if path == "/api/sync/pull-selection":
+                        res = state.sync_pull_selection(pid)
+                        self._send_json(res, status=200)
+                        return
+
+                    if path == "/api/sync/pours":
+                        vis = bool(body.get("visible", False))
+                        res = state.sync_set_pours(pid, visible=vis)
+                        self._send_json(res, status=200 if res.get("ok") else 422)
+                        return
+
+                    if path == "/api/sync/lceda-action":
+                        cmd_txt = str(body.get("command") or "").strip()
+                        if not cmd_txt:
+                            self._send_json({"ok": False, "error": "Missing 'command'"}, status=400)
+                            return
+                        res = state.sync_lceda_action(pid, cmd_txt)
+                        status_code = 403 if res.get("blocked") else (200 if res.get("ok") else 422)
+                        self._send_json(res, status=status_code)
+                        return
+
+                    if path == "/api/sync/apply-move":
+                        ref = str(body.get("ref") or "").strip()
+                        if not ref:
+                            self._send_json({"ok": False, "error": "Missing 'ref'"}, status=400)
+                            return
+                        res = state.sync_apply_move(
+                            pid, ref,
+                            dx_mm=float(body.get("dx_mm", 0.0)),
+                            dy_mm=float(body.get("dy_mm", 0.0)),
+                            x_mm=float(body["x_mm"]) if body.get("x_mm") is not None else None,
+                            y_mm=float(body["y_mm"]) if body.get("y_mm") is not None else None,
+                            rotation=float(body["rotation"]) if body.get("rotation") is not None else None,
+                            drot=float(body.get("drot", 0.0)),
+                            save=bool(body.get("save", True)),
+                            rebuild_pours=bool(body.get("rebuildPours", False)),
+                        )
+                        self._send_json(res, status=200 if res.get("ok") else 422)
+                        return
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
             self._send_json({"error": "Not Found"}, status=404)
 

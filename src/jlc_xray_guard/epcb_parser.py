@@ -663,12 +663,30 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
         elif t == "PAD":
             free_pads.append(b)
 
-    # Assemble pours as compound polygon groups [[outer, hole1, hole2, ...], ...] for evenodd hole rendering
+    # Assemble pours as compound polygon groups [[outer, hole1, hole2, ...], ...] for evenodd hole rendering,
+    # plus thermal-relief spoke segments (fill=False strokes) so copper connectivity graphs stay 100% exact!
     pours: list[dict[str, Any]] = []
     for pid, pm in sorted(pour_meta.items(), key=lambda kv: (kv[1]["layer"], kv[1]["order"])):
         groups: list[list[list[list[float]]]] = []
-        if pid in poured_raw:
+        spokes: list[dict[str, Any]] = []
+        is_poured = pid in poured_raw and bool(poured_raw[pid])
+        if is_poured:
             for item in poured_raw[pid]:
+                if item.get("fill") is False:
+                    w_mm = _r3(max(0.10, float(item.get("strokeWidth") or 1.0) * POURED_TO_MM))
+                    for pts, _ in decode_path_multi(item.get("path"), circle_steps=8):
+                        if len(pts) < 2:
+                            continue
+                        for i in range(len(pts) - 1):
+                            x1, y1 = pts[i][0] * POURED_TO_MM, pts[i][1] * POURED_TO_MM
+                            x2, y2 = pts[i + 1][0] * POURED_TO_MM, pts[i + 1][1] * POURED_TO_MM
+                            if math.hypot(x2 - x1, y2 - y1) >= 0.01:
+                                spokes.append({
+                                    "x1": _r3(x1), "y1": _r3(y1),
+                                    "x2": _r3(x2), "y2": _r3(y2),
+                                    "w": w_mm,
+                                })
+                    continue
                 rings: list[list[list[float]]] = []
                 for pts, _ in decode_path_multi(item.get("path"), circle_steps=12):
                     pts_mm = [(x * POURED_TO_MM, y * POURED_TO_MM) for x, y in pts]
@@ -684,7 +702,9 @@ def extract_epcb2_text(text: str, source_name: str = "PCB1.epcb2") -> dict[str, 
             "net": pm["net"],
             "layer": pm["layer"],
             "name": pm["name"],
+            "poured": is_poured,
             "groups": groups,
+            "spokes": spokes,
         })
 
     # Assemble components + pads + footprint mechanical slots with exact world transforms

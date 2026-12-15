@@ -35,9 +35,13 @@ def _diag(rule_id: str, severity: str, ref: str, num: str, xy: list[float] | Non
     }
 
 
-def _pcb_pin_map(pcb: dict[str, Any]) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], list[float]]]:
+def _pcb_pin_map(
+    pcb: dict[str, Any],
+) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], list[float]], list[tuple[str, str, str, str, list[float]]]]:
     nets: dict[tuple[str, str], str] = {}
     xy: dict[tuple[str, str], list[float]] = {}
+    conflicts: list[tuple[str, str, str, str, list[float]]] = []
+    seen_conflicts: set[tuple[str, str, str, str]] = set()
     for pad in pcb.get("pads") or []:
         ref = _base_ref(str(pad.get("ref", "")))
         num = str(pad.get("num", ""))
@@ -47,18 +51,23 @@ def _pcb_pin_map(pcb: dict[str, Any]) -> tuple[dict[tuple[str, str], str], dict[
             continue
         key = (ref, num)
         net = str(pad.get("net") or "")
+        pos = [round(float(pad.get("x", 0.0)), 3), round(float(pad.get("y", 0.0)), 3)]
         if key in nets and nets[key] and net and _norm_net(nets[key]) != _norm_net(net):
-            # Same pin mapped to two nets on the PCB side: keep the first, flag later.
+            ck = (ref, num, _norm_net(nets[key]), _norm_net(net))
+            if ck not in seen_conflicts:
+                seen_conflicts.add(ck)
+                conflicts.append((ref, num, nets[key], net, pos))
             continue
-        nets.setdefault(key, net)
-        xy.setdefault(key, [round(float(pad.get("x", 0.0)), 3), round(float(pad.get("y", 0.0)), 3)])
-    return nets, xy
+        if key not in nets or (not nets[key] and net):
+            nets[key] = net
+        xy.setdefault(key, pos)
+    return nets, xy, conflicts
 
 
 def diff_sch_vs_pcb(sch: dict[str, Any], pcb: dict[str, Any]) -> dict[str, Any]:
     """Reconcile a schematic netlist against a PCB netlist."""
     t_start = time.perf_counter()
-    pcb_nets, pcb_xy = _pcb_pin_map(pcb)
+    pcb_nets, pcb_xy, dup_conflicts = _pcb_pin_map(pcb)
 
     sch_nets: dict[tuple[str, str], str] = {}
     sch_xy: dict[tuple[str, str], list[float]] = {}
@@ -74,6 +83,15 @@ def diff_sch_vs_pcb(sch: dict[str, Any], pcb: dict[str, Any]) -> dict[str, Any]:
     refs_sch = {ref for ref, _ in sch_nets}
     refs_pcb = {ref for ref, _ in pcb_nets}
     diagnostics: list[dict[str, Any]] = []
+
+    for ref, num, net_a, net_b, pos in dup_conflicts:
+        diag = _diag(
+            "SCH-PCB-DUPLICATE-PIN-CONFLICT", "ERROR", ref, num, pos,
+            f"PCB pads for {ref}.{num} carry two conflicting nets: '{net_a}' vs '{net_b}'.",
+            "Inspect footprint duplicate pad numbers or re-import schematic changes cleanly.",
+        )
+        diag["net"] = net_a
+        diagnostics.append(diag)
 
     for ref in sorted(refs_sch - refs_pcb):
         diagnostics.append(_diag(

@@ -930,10 +930,12 @@ def audit_courtyard(
                     continue
                 if not same_side(pad.layer, c.layer):
                     continue
+                if box_gap_mm(pad.bbox, c.bbox) >= 0.0:
+                    continue
                 if pad.poly:
                     hit = polys_overlap(pad.poly, rect_poly(c.bbox))
                 else:
-                    hit = box_gap_mm(pad.bbox, c.bbox) < 0.0
+                    hit = True
                 if not hit:
                     continue
                 rec = {
@@ -971,15 +973,24 @@ def audit_courtyard(
     pad_body_tight: list[dict[str, Any]] = []
     if body:
         copper = [p for p in pad_list if p.layer in (1, 2, 12) and p.bbox]
+        tight_cutoff = max(min_copper_mm + 1.0, 2.0)
         for i in range(len(copper)):
             a = copper[i]
             for j in range(i + 1, len(copper)):
                 b = copper[j]
                 if not same_side(a.layer, b.layer):
                     continue
-                g = (poly_gap_mm(a.poly, b.poly) if (a.poly and b.poly)
-                     else box_gap_mm(a.bbox, b.bbox))
+                # Fast exact lower-bound prune: bbox gap <= poly gap!
+                bg = box_gap_mm(a.bbox, b.bbox)
                 same_ref = bool(a.ref and a.ref == b.ref)
+                if same_ref:
+                    if min_same_ref is not None and bg > min_same_ref and bg > tight_cutoff:
+                        continue
+                else:
+                    if min_pad_gap is not None and bg > min_pad_gap and bg > tight_cutoff:
+                        continue
+                g = (poly_gap_mm(a.poly, b.poly) if (a.poly and b.poly and bg <= tight_cutoff)
+                     else bg)
                 same_net = bool(a.net and a.net == b.net)
                 la, lb = pad_label(a), pad_label(b)
                 rec = {
@@ -991,23 +1002,35 @@ def audit_courtyard(
                     # 同封装邻脚由封装决定，改布局也动不了，单列最小值和清单
                     if min_same_ref is None or g < min_same_ref:
                         min_same_ref, min_same_ref_pair = g, [la, lb]
-                    pad_pad_tight.append(rec)
+                    if g <= tight_cutoff:
+                        pad_pad_tight.append(rec)
                     continue
                 if same_net:
-                    pad_pad_tight.append(rec)
+                    if g <= tight_cutoff:
+                        pad_pad_tight.append(rec)
                     continue
                 if min_pad_gap is None or g < min_pad_gap:
                     min_pad_gap, min_pad_gap_pair = g, [la, lb]
-                (pad_pad_viol if g < min_copper_mm else pad_pad_tight).append(rec)
+                if g < min_copper_mm:
+                    pad_pad_viol.append(rec)
+                elif g <= tight_cutoff:
+                    pad_pad_tight.append(rec)
         for pad in copper:
             for c in body_for_pads:
                 if pad.ref and pad.ref == c.ref:
                     continue
                 if not same_side(pad.layer, c.layer):
                     continue
+                bg = box_gap_mm(pad.bbox, c.bbox)
                 same_net = bool(pad.net and pad.net in comp_nets.get(c.ref, ()))
-                g = (poly_gap_mm(pad.poly, rect_poly(c.bbox)) if pad.poly
-                     else box_gap_mm(pad.bbox, c.bbox))
+                if same_net:
+                    if min_pad_body_same_net is not None and bg > min_pad_body_same_net and bg > tight_cutoff:
+                        continue
+                else:
+                    if min_pad_body is not None and bg > min_pad_body and bg > tight_cutoff:
+                        continue
+                g = (poly_gap_mm(pad.poly, rect_poly(c.bbox)) if (pad.poly and bg <= tight_cutoff)
+                     else bg)
                 rec = {"pad": pad_label(pad), "ref": c.ref, "net": pad.net,
                        "gapMm": round(g, 4), "sameNet": same_net}
                 if same_net:

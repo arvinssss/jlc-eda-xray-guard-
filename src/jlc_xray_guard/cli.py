@@ -38,6 +38,8 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         "via_wall": "via_wall_min",
         "edge_clearance": "board_edge_min",
         "same_net_overlap": "same_net_overlap_min",
+        "min_clearance": "min_clearance",
+        "power_clearance": "power_clearance",
         "snap_eps": "snap_eps",
     }
     thresholds = {
@@ -69,6 +71,11 @@ def _cmd_audit(args: argparse.Namespace) -> int:
             f"  DFM: non-octilinear={s['non_octilinear']} narrow-trace={s['narrow_trace']} "
             f"same-net-overlap={s['same_net_overlaps']} dangling={s['dangling_stubs']} "
             f"via-annular-wall={s['via_annular_wall']} edge={s['edge_clearance']} via-in-pad={s['via_in_pad']}"
+        )
+        print(
+            f"  Electrical: unconnected-nets={s.get('unconnected_nets', 0)} shorts={s.get('clearance_shorts', 0)} "
+            f"clearance={s.get('clearance_errors', 0)} drill-collision={s.get('drill_collisions', 0)} "
+            f"unpoured={s.get('unpoured_outlines', 0)}"
         )
         print(f"  Elapsed: {s['elapsed_ms']:.0f} ms (parse + geometry + DFM + 6-hop, in-process)")
         for d in res["diagnostics"][:25]:
@@ -385,6 +392,42 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if info["binary"] else 4
 
 
+def _cmd_do(args: argparse.Namespace) -> int:
+    from .live_commander import execute_command
+
+    text = " ".join(args.instruction).strip()
+    if not text:
+        print("[ERROR] 请提供一句自然语言或语音指令，例如：jlc-xray-guard do \"看看电调的 3D 视图\"", file=sys.stderr)
+        return 2
+    res = execute_command(
+        text,
+        project=args.project,
+        dry_run=args.dry_run,
+        lceda_bin=args.lceda_bin,
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        if res.get("blocked"):
+            print(f"[BLOCKED] {res.get('reason')}")
+            return 2
+        if not res.get("ok") and res.get("error"):
+            print(f"[ERROR] {res.get('error')}", file=sys.stderr)
+            return 2
+        proj = res.get("project", {})
+        print(f"Project : {proj.get('name')} ({proj.get('eprj3')})")
+        print(f"Actions : {', '.join(res.get('intent', {}).get('actions', []))}")
+        for st in res.get("steps", []):
+            act = st.get("action")
+            status = st.get("status") or ("OK" if isinstance(st.get("result"), dict) and st["result"].get("ok") is not False else "DONE")
+            print(f"  -> [{act}] {status}")
+    if res.get("blocked"):
+        return 2
+    if any(st.get("status") == "UNKNOWN" for st in res.get("steps", [])):
+        return 4
+    return 0 if res.get("ok") else 2
+
+
 def _cmd_plan(args: argparse.Namespace) -> int:
     if args.catalog:
         if args.json:
@@ -449,6 +492,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_aud.add_argument("--via-wall", type=float, default=None, help="Override minimum via hole-wall gap in mm (default 0.300)")
     p_aud.add_argument("--edge-clearance", type=float, default=None, help="Override minimum copper-to-board-edge clearance in mm (default 0.300)")
     p_aud.add_argument("--same-net-overlap", type=float, default=None, help="Override same-net collinear overlap threshold in mm (default 0.020)")
+    p_aud.add_argument("--min-clearance", type=float, default=None, help="Override different-net copper clearance floor in mm (default 0.125)")
+    p_aud.add_argument("--power-clearance", type=float, default=None, help="Override power/HV different-net clearance floor in mm (default 0.195)")
     p_aud.add_argument("--snap-eps", type=float, default=None, help="Override geometry snapping tolerance in mm (default 0.005)")
     p_aud.add_argument("--json", action="store_true", help="Output machine-readable Diagnostic JSON")
     p_aud.set_defaults(func=_cmd_audit)
@@ -573,6 +618,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc = sub.add_parser("doctor", help="Check official EasyEDA Pro CLI binary and bridge status")
     p_doc.add_argument("--lceda-bin", default=None, help="Override path to lceda-pro / easyeda-pro binary")
     p_doc.set_defaults(func=_cmd_doctor)
+
+    p_do = sub.add_parser("do", help="Natural-language / voice intent router driving live EasyEDA Pro + offline audit tools")
+    p_do.add_argument("instruction", nargs="+", help="Natural Chinese/English instruction, e.g. '看看电调的 3D 视图'")
+    p_do.add_argument("--project", default=None, help="Optional explicit .eprj3 project path (auto-detected if omitted)")
+    p_do.add_argument("--dry-run", action="store_true", help="Parse intent & match project without opening EasyEDA Pro")
+    p_do.add_argument("--lceda-bin", default=None, help="Override path to lceda-pro binary")
+    p_do.add_argument("--json", action="store_true", help="Output JSON")
+    p_do.set_defaults(func=_cmd_do)
 
     p_pln = sub.add_parser("plan", help="Generate/validate curated FC spec with red/black part tiers & F405 pin map")
     p_pln.add_argument("--catalog", action="store_true", help="Print the curated part tier catalog and exit")
