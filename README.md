@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B%20核心零依赖-38BDF8?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+ Zero Deps" />
   <img src="https://img.shields.io/badge/C%2B%2B20-跨平台%20SIMD%20(3.5ms)-F97316?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++20 SIMD" />
   <img src="https://img.shields.io/badge/Multi--Physics-热·电磁·压降·SPICE-8B5CF6?style=for-the-badge" alt="Multi-Physics" />
-  <img src="https://img.shields.io/badge/Tests-44%2F44%20Passing-22C55E?style=for-the-badge" alt="44/44 Passing" />
+  <img src="https://img.shields.io/badge/Tests-45%2F45%20Passing-22C55E?style=for-the-badge" alt="45/45 Passing" />
   <img src="https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge" alt="MIT License" />
 </p>
 
@@ -37,7 +37,7 @@
 > **一句大白话：它补上了传统 EDA 原生 DRC 的 4 大盲区**
 > 传统 DRC 只查「两根线碰没碰到、有没有飞线」；但它 **① 查不出多相电源/BMS/驱控板里单路错连 GND**，**② 查不出原理图改引脚后漏同步 PCB**，**③ 算不了铜皮热温升/细铜颈/地平面跨分割 EMI**，**④ 没法在 50 毫秒内给 AI 返回精确避让坐标**。
 >
-> `jlc-eda-xray-guard`（实测适配嘉立创 EDA 专业版 `v4.1.70+` / `v4.1.128`）直读 `.eprj3` / `.epcb2` / `.esch2` / `.epro2` 底层真几何，并隔离桥接官方 `lceda-pro` CLI，打通 **原理图 → 布局 → 布线 → 铺铜与仿真 → 生产出包** 完整闭环。参赛话题：`#嘉立创EDA AI生态热身赛`
+> `jlc-eda-xray-guard`（实测适配嘉立创 EDA 专业版 `v4.1.70+` / `v4.1.128`）直读 `.eprj3` / `.epcb2` / `.esch2` / `.epro2` 底层真几何，并隔离桥接官方 `lceda-pro` CLI，打通 **原理图 → 电气分级与分区四步审稿 → 布局 → 布线 → 铺铜与仿真 → 生产出包** 完整闭环（**严禁传统自动布局布线与一切形式的“一键端到端黑盒生成”**）。参赛话题：`#嘉立创EDA AI生态热身赛`
 
 ---
 
@@ -286,13 +286,13 @@ sim = run_multiphysics_sim("examples/buck_40v3a_module", output_html="out/sim_la
 
 | 编号 | 核心验收项 | 一键验证命令 | 实测结果 | 状态 |
 | :---: | :--- | :--- | :--- | :---: |
-| T1 | 无损解析 `.eprj3`/`.epcb2` 与底层镜像精确校准 | `jlc-xray-guard extract examples/esc_4in1_6layer_65x65` | 255 件 / 860 焊盘 / 6 层，底层 16/16 焊盘 `0.000 mm` 对齐 | ✅ |
+| T1 | 无损解析 `.eprj3`/`.epcb2` 与底层全角 MirrorY + 槽孔提取 | `jlc-xray-guard extract examples/esc_4in1_6layer_65x65` | 255 件 / 860 焊盘 / 6 层，底层 `0°/90°/180°/270°` 与 `slots` 精确对齐 | ✅ |
 | T2 | 10 关离线硬门禁 + 6-Hop 多通道同构（正/负例） | `jlc-xray-guard audit examples/fault_injection_demo --allow-diff U_M*.9` | 黄金板 `0E/0W` (`411/412`)；故障板拦截直角 + 6-Hop（exit `2`） | ✅ |
 | T3 | 原理图 `.esch2` 只读解析 + SCH↔PCB 逐脚对账 | `jlc-xray-guard schdiff examples/fault_injection_demo --json` | 黄金板 841 脚 0 误报；故障板命中 `R_GH2U.2`，`< 800 ms` | ✅ |
 | T4 | 50 ms 正向布局纯黄框门禁 + 正交 `push` 向量 | `jlc-xray-guard layout-check examples/buck_40v3a_module --json` | `buck` 16 件 `PASS`；重叠样板精准输出 `push` 毫米向量 | ✅ |
 | T5 | 4 求解器多物理场仿真 + 零外链网页实验室 | `jlc-xray-guard sim examples/buck_40v3a_module -o out/sim.html` | 热/电磁/压降/LTspice 全通，能量误差 `0.0%`，外部 CDN 为 `0` | ✅ |
 | T6 | 5 ms JS API 防幻觉静态 `lint` + 受控 `invoke` 门禁 | `jlc-xray-guard lint src/jlc_xray_guard/eda_exec/scripts --json` | 内置脚本全绿；伪造 API 5 ms 阻断（exit `2`）；缺客户端返回 `4` | ✅ |
-| T7 | 零外链 2D/3D/看板导出 + C++20 核 + 44 项单测 | `python -m unittest discover -s tests -v` | **44/44 全绿**（含模块解耦边界守护与跨平台 C++20 实测） | ✅ |
+| T7 | 零外链 2D/3D/看板导出 + C++20 核 + 45 项单测 | `python -m unittest discover -s tests -v` | **45/45 全绿**（含模块解耦边界守护、底层 MirrorY 与跨平台 C++20 实测） | ✅ |
 
 - **开源协议**：[MIT License](./LICENSE)
 - **工程免责声明**：本工具提供的离线门禁、同构证明、布局校验、多物理场数值仿真与虚拟万用表均为辅助工程审计手段；**生产发厂前仍须以嘉立创 EDA 原生 DRC 与打样实测结果为准**。
