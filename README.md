@@ -96,6 +96,14 @@ flowchart LR
 | **🎨 ⑦ 零 DRC 四色沉金二次元 / 徽章痛板**<br/>`ANIME_ART_STAMP` / `finish art` | 4×4 Bayer 半色调 + 裸焊盘/安装孔智能镂空 + GND 铜皮限定 24K 阻焊开窗 + `PCB_PrimitiveImage.create` | 内置零依赖赛博二次元萌宠徽章并支持任意外部 PNG/JPG（可选 Pillow），自动躲开所有焊盘与安装孔、仅在安全 GND 铜皮内开窗露 24K 沉金高光（支持导出哑光黑金仿真预览 PNG），**原生 DRC `0` 违例，单次 `Ctrl + Z` 撤销** |
 | **🚀 ⑧ 投板前 10 秒总闸门**<br/>`PRE_TAPEOUT_GATE` | 串联 `audit` + `schdiff` + `layout-check` + `quality` + 活体 `rebuildAllCopperRegions()` + 官方 `pcb_Drc.check` | 一键跑完离线 15 关、6 维卓越度门禁与官方原生 DRC，输出 `GO` / `NO-GO` / `NO-GO_REBUILD_FROM_ZERO` 裁决，失败自动在画布画红笔靶心 |
 
+<p align="center">
+  <img src="./docs/assets/finishing_anime_enig_showcase.png" alt="零 DRC 四色沉金二次元痛板：嘉立创 v4.1 底层活体实拍与哑光黑金仿真预览" width="100%" />
+</p>
+
+<p align="center">
+  <img src="./docs/assets/finishing_silk_pins_vias_showcase.png" alt="发厂前收尾三件套：极简丝印排版 V2、接插件自动功能贴标与零碰撞 GND 屏蔽过孔阵" width="100%" />
+</p>
+
 > **语音 / 自然语言直控与 `dsh` Computer Use 协同**：配套零依赖 Windows 悬浮语音驾驶舱（`tools/启动_dsh语音控嘉立创.ps1`）及 `DeepSeek Harness (dsh)` 零基础安装与开启电脑控制全攻略，详见 **[docs/DSH_COMPUTER_USE_PLAYBOOK.md](./docs/DSH_COMPUTER_USE_PLAYBOOK.md)**。
 
 ---
